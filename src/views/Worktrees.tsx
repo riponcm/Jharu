@@ -1,21 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { formatBytes, isWindows } from "../format";
+import { useTranslation } from "react-i18next";
+import { formatBytes, formatNumber } from "../format";
+import { PLATFORM_CONTEXT } from "../i18n";
 import ConfirmClean from "../components/ConfirmClean";
 import type { WorktreeItem, WorktreeRemoveOutcome, WorktreeReport } from "../types";
 
 type Filter = "all" | "removable" | "keep";
-
-const BIN = isWindows ? "Recycle Bin" : "Trash";
-
-function ageLabel(days: number | null): string {
-  if (days == null) return "unknown";
-  if (days < 1) return "today";
-  if (days < 30) return `${days}d ago`;
-  if (days < 365) return `${Math.round(days / 30)} mo ago`;
-  return `${(days / 365).toFixed(1)} yr ago`;
-}
 
 /// Explanations quote git commands in `backticks`; show those as code.
 function withCode(text: string) {
@@ -33,6 +25,7 @@ interface Progress {
 }
 
 export default function Worktrees({ onRecovered }: { onRecovered: (bytes: number) => void }) {
+  const { t, i18n } = useTranslation();
   const [report, setReport] = useState<WorktreeReport | null>(null);
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -42,6 +35,18 @@ export default function Worktrees({ onRecovered }: { onRecovered: (bytes: number
   const [progress, setProgress] = useState<Progress | null>(null);
   const [outcome, setOutcome] = useState<WorktreeRemoveOutcome | null>(null);
   const activeToken = useRef<string | null>(null);
+
+  const ageLabel = (days: number | null): string => {
+    if (days == null) return t("worktrees.age.unknown");
+    if (days < 1) return t("worktrees.age.today");
+    if (days < 30) return t("worktrees.age.days_ago", { count: days });
+    if (days < 365) return t("worktrees.age.months_ago", { count: Math.round(days / 30) });
+    const years = new Intl.NumberFormat(i18n.resolvedLanguage || i18n.language || "en", {
+      minimumFractionDigits: 1,
+      maximumFractionDigits: 1,
+    }).format(days / 365);
+    return t("worktrees.age.years_ago", { years });
+  };
 
   const items = useMemo(() => report?.repos.flatMap((r) => r.items) ?? [], [report]);
 
@@ -126,8 +131,8 @@ export default function Worktrees({ onRecovered }: { onRecovered: (bytes: number
 
   const title =
     selectedFolders.length > 0
-      ? `Remove ${selectedFolders.length} worktree${selectedFolders.length === 1 ? "" : "s"}?`
-      : `Clear ${selectedRecords} stale record${selectedRecords === 1 ? "" : "s"}?`;
+      ? t("worktrees.confirm_remove_title", { count: selectedFolders.length })
+      : t("worktrees.confirm_clear_records_title", { count: selectedRecords });
 
   return (
     <>
@@ -137,7 +142,9 @@ export default function Worktrees({ onRecovered }: { onRecovered: (bytes: number
             kind: "worktree",
             title,
             items: selectedItems.map((i) =>
-              i.verdict === "record" ? `${i.path} (record only)` : i.path
+              i.verdict === "record"
+                ? t("worktrees.item_record_only", { path: i.path })
+                : i.path
             ),
             bytes: selectedBytes,
             risky: selectedItems.some((i) => i.verdict === "probably_merged" || i.owner != null),
@@ -150,21 +157,20 @@ export default function Worktrees({ onRecovered }: { onRecovered: (bytes: number
 
       <div className="view-head">
         <div>
-          <h2 className="view-title">Git worktrees</h2>
-          <p className="view-sub">
-            Spare checkouts left by <code>git worktree</code>, Claude Code and Codex — remove the
-            ones already merged
-          </p>
+          <h2 className="view-title">{t("worktrees.title")}</h2>
+          <p className="view-sub">{withCode(t("worktrees.sub"))}</p>
         </div>
         <button className="btn" onClick={scan} disabled={scanning || progress != null}>
-          {scanning ? "Scanning…" : "Rescan"}
+          {scanning ? t("worktrees.scanning") : t("worktrees.rescan")}
         </button>
       </div>
 
       {error && (
         <div className="banner-error">
           <span>{error}</span>
-          <button className="btn-ghost" onClick={() => setError(null)}>Dismiss</button>
+          <button className="btn-ghost" onClick={() => setError(null)}>
+            {t("worktrees.dismiss")}
+          </button>
         </div>
       )}
 
@@ -172,11 +178,14 @@ export default function Worktrees({ onRecovered }: { onRecovered: (bytes: number
         <div className="banner-info wt-progress">
           <div className="meter-head">
             <span>
-              Moving worktrees to the {BIN}
+              {t("worktrees.moving_to_bin", { context: PLATFORM_CONTEXT })}
               {progress.current && ` · ${progress.current}`}
             </span>
             <span className="meter-value">
-              {Math.min(progress.done, progress.total)} of {progress.total}
+              {t("worktrees.progress_of", {
+                done: formatNumber(Math.min(progress.done, progress.total)),
+                total: formatNumber(progress.total),
+              })}
             </span>
           </div>
           <div className="meter-track">
@@ -189,8 +198,7 @@ export default function Worktrees({ onRecovered }: { onRecovered: (bytes: number
             />
           </div>
           <p className="model-meta">
-            Large folders can take a while on {isWindows ? "Windows" : "this disk"}. You can keep
-            using Jharu in the meantime.
+            {t("worktrees.progress_hint", { context: PLATFORM_CONTEXT })}
           </p>
         </div>
       )}
@@ -199,19 +207,21 @@ export default function Worktrees({ onRecovered }: { onRecovered: (bytes: number
         <div className="banner-info">
           {outcome.removed.length > 0 && (
             <>
-              Moved {outcome.removed.length} worktree{outcome.removed.length === 1 ? "" : "s"} to the{" "}
-              {BIN} ({formatBytes(outcome.freed_bytes)}). Their branches are still in git.{" "}
+              {t("worktrees.outcome_moved", {
+                count: outcome.removed.length,
+                size: formatBytes(outcome.freed_bytes),
+                context: PLATFORM_CONTEXT,
+              })}{" "}
             </>
           )}
           {outcome.already_gone.length > 0 && (
             <>
-              {outcome.already_gone.length} had already disappeared — usually because the tool
-              that made it archived its session — and git's record of it was cleared.{" "}
+              {t("worktrees.outcome_already_gone", { count: outcome.already_gone.length })}{" "}
             </>
           )}
           {outcome.skipped.length > 0 && (
             <>
-              Skipped {outcome.skipped.length}:
+              {t("worktrees.outcome_skipped", { count: outcome.skipped.length })}
               <ul className="wt-reasons">
                 {outcome.skipped.map((s) => (
                   <li key={s}>{withCode(s)}</li>
@@ -222,22 +232,20 @@ export default function Worktrees({ onRecovered }: { onRecovered: (bytes: number
           {outcome.removed.length === 0 &&
             outcome.already_gone.length === 0 &&
             outcome.skipped.length === 0 &&
-            "Stale records cleared."}
+            t("worktrees.outcome_records_cleared")}
         </div>
       )}
 
       {scanning && !report && (
         <div className="empty-state">
           <div className="spinner" />
-          <p>Looking for repositories and checking each worktree with git…</p>
+          <p>{t("worktrees.scanning_empty")}</p>
         </div>
       )}
 
       {report && !report.git_available && (
         <div className="banner-info">
-          Jharu needs git to check whether a worktree's work is merged, and could not find it.
-          Install git{isWindows ? " (git-scm.com)" : " (Xcode command line tools or Homebrew)"}, then
-          rescan.
+          {t("worktrees.git_missing", { context: PLATFORM_CONTEXT })}
         </div>
       )}
 
@@ -245,24 +253,21 @@ export default function Worktrees({ onRecovered }: { onRecovered: (bytes: number
         <>
           <section className="metrics">
             <div className="metric">
-              <span className="metric-label">All worktrees</span>
+              <span className="metric-label">{t("worktrees.metrics.all")}</span>
               <span className="metric-value">{formatBytes(report.total_bytes)}</span>
             </div>
             <div className="metric accent">
-              <span className="metric-label">Merged and clean</span>
+              <span className="metric-label">{t("worktrees.metrics.merged_clean")}</span>
               <span className="metric-value">{formatBytes(report.safe_bytes)}</span>
             </div>
             <div className="metric">
-              <span className="metric-label">Worktree folders</span>
-              <span className="metric-value">{folderCount}</span>
+              <span className="metric-label">{t("worktrees.metrics.folders")}</span>
+              <span className="metric-value">{formatNumber(folderCount)}</span>
             </div>
           </section>
 
           <div className="banner-info">
-            A worktree is a second checkout of a repository, often made by an AI coding agent for one
-            task. Once its branch is merged it is just a full copy taking space. Jharu moves the folder
-            to the {BIN} and never deletes a branch, so any of them can be recreated with{" "}
-            <code>git worktree add</code>.
+            {withCode(t("worktrees.info_banner", { context: PLATFORM_CONTEXT }))}
           </div>
 
           <div className="filter-row">
@@ -271,19 +276,19 @@ export default function Worktrees({ onRecovered }: { onRecovered: (bytes: number
                 className={`filter-tab ${filter === "all" ? "is-active" : ""}`}
                 onClick={() => setFilter("all")}
               >
-                All ({items.length})
+                {t("worktrees.filter_all", { count: items.length })}
               </button>
               <button
                 className={`filter-tab ${filter === "removable" ? "is-active" : ""}`}
                 onClick={() => setFilter("removable")}
               >
-                Removable ({removableCount})
+                {t("worktrees.filter_removable", { count: removableCount })}
               </button>
               <button
                 className={`filter-tab ${filter === "keep" ? "is-active" : ""}`}
                 onClick={() => setFilter("keep")}
               >
-                Keep ({keepCount})
+                {t("worktrees.filter_keep", { count: keepCount })}
               </button>
             </div>
             <div className="confirm">
@@ -294,8 +299,11 @@ export default function Worktrees({ onRecovered }: { onRecovered: (bytes: number
                   onClick={() => setConfirming(true)}
                 >
                   {selectedFolders.length > 0
-                    ? `Remove ${selectedFolders.length} selected (${formatBytes(selectedBytes)})`
-                    : `Clear ${selectedRecords} stale record${selectedRecords === 1 ? "" : "s"}`}
+                    ? t("worktrees.remove_selected", {
+                        count: selectedFolders.length,
+                        size: formatBytes(selectedBytes),
+                      })
+                    : t("worktrees.clear_stale_records", { count: selectedRecords })}
                 </button>
               )}
             </div>
@@ -303,7 +311,7 @@ export default function Worktrees({ onRecovered }: { onRecovered: (bytes: number
 
           {report.repos.length === 0 && (
             <div className="empty-state">
-              <p>No extra worktrees found — every repository has just its main checkout.</p>
+              <p>{t("worktrees.empty")}</p>
             </div>
           )}
 
@@ -314,12 +322,13 @@ export default function Worktrees({ onRecovered }: { onRecovered: (bytes: number
               <section key={repo.common_dir || repo.repo}>
                 <h2 className="section-title">
                   {repo.common_dir ? baseName(repo.repo) : repo.repo}{" "}
-                  <span className="count">{repo.items.length}</span>
+                  <span className="count">{formatNumber(repo.items.length)}</span>
                 </h2>
                 {repo.common_dir && (
                   <p className="view-sub wt-repo-sub">
                     <code>{repo.repo}</code>
-                    {repo.base && <> · compared with {repo.base}</>} · {formatBytes(repo.total_bytes)}
+                    {repo.base && <> · {t("worktrees.compared_with", { base: repo.base })}</>} ·{" "}
+                    {formatBytes(repo.total_bytes)}
                   </p>
                 )}
                 <div className="findings">
@@ -333,7 +342,7 @@ export default function Worktrees({ onRecovered }: { onRecovered: (bytes: number
                         checked={selected.has(i.path)}
                         disabled={i.verdict === "keep" || progress != null}
                         onChange={() => toggle(i)}
-                        title={i.verdict === "keep" ? "Jharu will not remove this one" : undefined}
+                        title={i.verdict === "keep" ? t("worktrees.keep_tooltip") : undefined}
                       />
                       <div className="model-main">
                         <div className="finding-title">
@@ -343,16 +352,21 @@ export default function Worktrees({ onRecovered }: { onRecovered: (bytes: number
                         </div>
                         <span className="model-meta">
                           {i.verdict === "record"
-                            ? "Folder already deleted"
+                            ? t("worktrees.meta_folder_deleted")
                             : i.branch
-                              ? `Branch ${i.branch}`
+                              ? t("worktrees.meta_branch", { branch: i.branch })
                               : i.head
-                                ? `Detached HEAD at ${i.head}`
-                                : "No commit"}
+                                ? t("worktrees.meta_detached_head", { head: i.head })
+                                : t("worktrees.meta_no_commit")}
                           {i.last_commit_days != null &&
-                            ` · last commit ${ageLabel(i.last_commit_days)}`}
+                            ` · ${t("worktrees.meta_last_commit", {
+                              age: ageLabel(i.last_commit_days),
+                            })}`}
                           {i.last_commit_subject && `: ${i.last_commit_subject}`}
-                          {i.modified_days != null && ` · files changed ${ageLabel(i.modified_days)}`}
+                          {i.modified_days != null &&
+                            ` · ${t("worktrees.meta_files_changed", {
+                              age: ageLabel(i.modified_days),
+                            })}`}
                         </span>
                         <code className="finding-path">{i.path}</code>
                         <p className="wt-explain">{withCode(i.explanation)}</p>
@@ -379,7 +393,7 @@ export default function Worktrees({ onRecovered }: { onRecovered: (bytes: number
                             );
                           }}
                         >
-                          Show
+                          {t("worktrees.show")}
                         </button>
                       )}
                     </label>
@@ -389,12 +403,7 @@ export default function Worktrees({ onRecovered }: { onRecovered: (bytes: number
             );
           })}
 
-          <p className="footnote">
-            "Probably merged" means the same changes are on the main branch under different commit
-            IDs, as after a rebase or cherry-pick. A squash merge of several commits cannot be
-            detected this way, so those stay under Keep. Worktrees made by Claude Code or Codex are
-            never selected automatically, because the tool may still be using them.
-          </p>
+          <p className="footnote">{t("worktrees.footnote")}</p>
         </>
       )}
     </>

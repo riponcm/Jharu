@@ -1,8 +1,10 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
-import { formatBytes } from "../format";
+import type { TFunction } from "i18next";
+import { useTranslation } from "react-i18next";
+import { formatBytes, formatNumber } from "../format";
 import type { DeepEntry } from "../types";
-import { deepVerdict, VERDICT_LABEL, type Verdict } from "./deepVerdict";
+import { deepVerdict, verdictLabel, type Verdict } from "./deepVerdict";
 import { squarify, type Placed } from "./squarify";
 import "../styles/treemap.css";
 
@@ -26,7 +28,7 @@ const TIP_W = 260;
 // Generous: the tooltip grows with its reasons, and a clipped one hides the rating.
 const TIP_H = 190;
 
-function buildCells(entries: DeepEntry[]): { cells: Cell[]; unmeasured: number; omitted: number } {
+function buildCells(entries: DeepEntry[], t: TFunction): { cells: Cell[]; unmeasured: number; omitted: number } {
   const sized = entries.filter((e) => e.size_bytes > 0).sort((a, b) => b.size_bytes - a.size_bytes);
   const total = sized.reduce((a, e) => a + e.size_bytes, 0);
 
@@ -34,7 +36,7 @@ function buildCells(entries: DeepEntry[]): { cells: Cell[]; unmeasured: number; 
   const rest = sized.slice(shown.length);
 
   const cells: Cell[] = shown.map((entry) => {
-    const verdict = deepVerdict(entry);
+    const verdict = deepVerdict(entry, t);
     return {
       key: entry.path,
       name: entry.name,
@@ -52,11 +54,14 @@ function buildCells(entries: DeepEntry[]): { cells: Cell[]; unmeasured: number; 
   if (rest.length > 0 && restSize / total >= MIN_SHARE) {
     cells.push({
       key: "__smaller__",
-      name: `${rest.length} smaller item${rest.length === 1 ? "" : "s"}`,
+      name: t("treemap.smaller_items", {
+        count: rest.length,
+        formatted: formatNumber(rest.length),
+      }),
       size: restSize,
       entry: null,
       level: null,
-      reasons: ["Too small to draw as separate boxes.", "Switch to List to see each one."],
+      reasons: [t("treemap.smaller_reason_size"), t("treemap.smaller_reason_list")],
     });
   } else {
     omitted = rest.length;
@@ -74,9 +79,17 @@ export default function Treemap({
   onOpen: (entry: DeepEntry) => void;
   height?: number;
 }) {
+  const { t, i18n } = useTranslation();
   const frameRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(900);
   const [active, setActive] = useState<string | null>(null);
+
+  const locale = i18n.resolvedLanguage || i18n.language || "en";
+  const fmtShare = (pct: number) =>
+    new Intl.NumberFormat(locale, {
+      minimumFractionDigits: 1,
+      maximumFractionDigits: 1,
+    }).format(pct);
 
   useLayoutEffect(() => {
     const el = frameRef.current;
@@ -88,7 +101,7 @@ export default function Treemap({
     return () => ro.disconnect();
   }, []);
 
-  const { cells, unmeasured, omitted } = useMemo(() => buildCells(entries), [entries]);
+  const { cells, unmeasured, omitted } = useMemo(() => buildCells(entries, t), [entries, t]);
 
   const placed = useMemo<Placed<Cell>[]>(
     () =>
@@ -137,10 +150,10 @@ export default function Treemap({
         className="tm"
         style={{ height }}
         role="group"
-        aria-label={`Disk map: ${placed.length} boxes sized by disk usage and coloured by safety`}
+        aria-label={t("treemap.disk_map_aria", { count: placed.length })}
         onKeyDown={onKeyDown}
       >
-        {placed.length === 0 && <div className="tm-empty">Nothing measurable at this level yet</div>}
+        {placed.length === 0 && <div className="tm-empty">{t("treemap.empty")}</div>}
 
         {placed.map((p) => {
           const { item: c } = p;
@@ -149,11 +162,15 @@ export default function Treemap({
           const showName = p.w >= 64 && p.h >= 30;
           const showSize = showName && p.h >= 48;
           const showTag = !!c.level && p.w >= 104 && p.h >= 68;
-          const summary =
-            `${c.name}, ${formatBytes(c.size)}, ${share.toFixed(1)}% of this level` +
-            (c.level ? `, ${VERDICT_LABEL[c.level]}` : "") +
-            `. ${c.reasons.join(" ")}` +
-            (openable ? " Press Enter to open." : "");
+          const summary = [
+            `${c.name}, ${formatBytes(c.size)}, ${t("treemap.of_level", { pct: fmtShare(share) })}` +
+              (c.level ? `, ${verdictLabel(c.level, t)}` : "") +
+              ".",
+            ...c.reasons,
+            openable ? t("treemap.press_enter_to_open") : "",
+          ]
+            .filter(Boolean)
+            .join(" ");
 
           return (
             <button
@@ -174,7 +191,7 @@ export default function Treemap({
             >
               {showName && <span className="tm-name">{c.name}</span>}
               {showSize && <span className="tm-meta">{formatBytes(c.size)}</span>}
-              {showTag && <span className="tm-tag">{VERDICT_LABEL[c.level!]}</span>}
+              {showTag && <span className="tm-tag">{verdictLabel(c.level!, t)}</span>}
             </button>
           );
         })}
@@ -186,15 +203,20 @@ export default function Treemap({
               <span className="tm-tip-size">{formatBytes(activeBox.item.size)}</span>
             </div>
             <div className="tm-tip-verdict">
-              {activeBox.item.level ? VERDICT_LABEL[activeBox.item.level] : "Not shown one by one"}
-              {total > 0 && ` · ${((activeBox.item.size / total) * 100).toFixed(1)}% of this level`}
+              {activeBox.item.level
+                ? verdictLabel(activeBox.item.level, t)
+                : t("treemap.not_shown_individually")}
+              {total > 0 &&
+                ` · ${t("treemap.of_level", { pct: fmtShare((activeBox.item.size / total) * 100) })}`}
             </div>
             <ul>
               {activeBox.item.reasons.map((r) => (
                 <li key={r}>{r}</li>
               ))}
             </ul>
-            {activeBox.item.entry?.is_dir && <div className="tm-tip-action">Click or press Enter to open</div>}
+            {activeBox.item.entry?.is_dir && (
+              <div className="tm-tip-action">{t("treemap.click_to_open")}</div>
+            )}
           </div>
         )}
       </div>
@@ -204,13 +226,13 @@ export default function Treemap({
           {levelsShown.map((l) => (
             <span key={l} className="tm-legend-item">
               <i className={`tm-swatch v-${l}`} />
-              {VERDICT_LABEL[l]}
+              {verdictLabel(l, t)}
             </span>
           ))}
           {cells.some((c) => !c.level) && (
             <span className="tm-legend-item">
               <i className="tm-swatch is-virtual" />
-              Too small to show
+              {t("treemap.too_small_legend")}
             </span>
           )}
         </div>
@@ -218,13 +240,14 @@ export default function Treemap({
 
       {unmeasured + omitted > 0 && (
         <p className="footnote">
-          {[
-            unmeasured > 0 && `${unmeasured} measured 0 B (empty, or not readable)`,
-            omitted > 0 && `${omitted} too small to see`,
-          ]
-            .filter(Boolean)
-            .join(" and ")}
-          {" "}— not drawn. List shows every item.
+          {unmeasured > 0 && omitted > 0
+            ? t("treemap.footnote_both", {
+                unmeasured: formatNumber(unmeasured),
+                omitted: formatNumber(omitted),
+              })
+            : unmeasured > 0
+              ? t("treemap.footnote_unmeasured", { unmeasured: formatNumber(unmeasured) })
+              : t("treemap.footnote_omitted", { omitted: formatNumber(omitted) })}
         </p>
       )}
     </div>

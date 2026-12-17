@@ -175,18 +175,32 @@ pub fn low_drives<'a>(readings: &'a [DriveReading], s: &Settings, st: &State, no
 
 /// The title and body of the notification for a low drive.
 pub fn alert_text(d: &DriveReading, forecast: Option<&Forecast>) -> (String, String) {
-    let pct = if d.total > 0 { d.free as f64 * 100.0 / d.total as f64 } else { 0.0 };
-    let mut body = format!(
-        "{} has only {} free ({:.0}% of {}). Open Jharu to see what is taking the space.",
-        d.mount,
-        spacehistory::fmt_bytes(d.free),
-        pct,
-        spacehistory::fmt_bytes(d.total)
+    alert_text_lang(&crate::i18n::current_lang(), d, forecast)
+}
+
+pub fn alert_text_lang(lang: &str, d: &DriveReading, forecast: Option<&Forecast>) -> (String, String) {
+    let pct = format!(
+        "{:.0}",
+        if d.total > 0 { d.free as f64 * 100.0 / d.total as f64 } else { 0.0 }
+    );
+    let free = spacehistory::fmt_bytes(d.free);
+    let total = spacehistory::fmt_bytes(d.total);
+    let mut body = crate::i18n::t_lang(
+        lang,
+        "notifications.low_space_body",
+        &[("mount", &d.mount), ("free", &free), ("pct", &pct), ("total", &total)],
     );
     if let Some(Forecast { trend: Trend::Filling, days_until_full: Some(days), .. }) = forecast {
-        body.push_str(&format!(" At the recent rate it is full in {}.", spacehistory::when(*days)));
+        let when = crate::i18n::when_lang(lang, *days);
+        body.push(' ');
+        body.push_str(&crate::i18n::t_lang(
+            lang,
+            "notifications.low_space_forecast",
+            &[("when", &when)],
+        ));
     }
-    (format!("{} is running low on space", d.mount), body)
+    let title = crate::i18n::t_lang(lang, "notifications.low_space_title", &[("mount", &d.mount)]);
+    (title, body)
 }
 
 fn notify(app: &tauri::AppHandle, title: &str, body: &str) -> Result<(), String> {
@@ -572,7 +586,9 @@ pub async fn autocare_run_now(app: tauri::AppHandle, paths: Vec<String>, setting
 pub fn autocare_test_alert(app: tauri::AppHandle) -> Result<(), String> {
     let d = DriveReading { mount: "C:".into(), total: 500 << 30, used: 495 << 30, free: 5 << 30, removable: false };
     let (_, body) = alert_text(&d, None);
-    notify(&app, "Jharu test alert", &format!("This is what a low-space alert looks like. Example: {body}"))
+    let title = crate::i18n::t("notifications.test_title", &[]);
+    let msg = crate::i18n::t("notifications.test_body", &[("example", &body)]);
+    notify(&app, &title, &msg)
 }
 
 // ---------------------------------------------------------------- tests
@@ -820,7 +836,10 @@ mod tests {
             confidence: "good",
             summary: String::new(),
         };
-        let (_, body) = alert_text(&d, Some(&f));
+        let (_, body) = alert_text_lang("en", &d, Some(&f));
         assert!(body.contains("full in about 8 days"), "{body}");
+
+        let (de_title, de_body) = alert_text_lang("de", &d, Some(&f));
+        assert!(de_title.contains("C:\\") && de_body.contains("etwa 8 Tagen"), "{de_body}");
     }
 }

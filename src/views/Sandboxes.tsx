@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { formatBytes, isWindows } from "../format";
+import { useTranslation } from "react-i18next";
+import { formatBytes, formatNumber } from "../format";
+import { PLATFORM_CONTEXT, translateBackendText } from "../i18n";
 import ConfirmClean from "../components/ConfirmClean";
 import type { Reason, Safety } from "../types";
 import "../styles/sandboxes.css";
 
-const BIN = isWindows ? "Recycle Bin" : "Trash";
 /// Sandboxes smaller than this are folded away; there are over a hundred.
 const TINY = 1024 * 1024;
 
@@ -77,18 +78,9 @@ interface Progress {
 
 type Filter = "all" | "left" | "clean";
 
-const BASIS: Record<SbEntry["basis"], string> = {
-  layout: "Sandbox folder",
-  known: "Known location",
-  detected: "Judged from what is inside",
-  unknown: "Not recognised",
-};
-
-const STATE_LABEL: Record<SbPackage["state"], string> = {
-  installed: "Installed",
-  orphaned: "App removed",
-  unknown: "Install state unknown",
-};
+function withCode(text: string) {
+  return text.split("`").map((part, n) => (n % 2 ? <code key={n}>{part}</code> : part));
+}
 
 function flatten(entries: SbEntry[]): SbEntry[] {
   return entries.flatMap((e) => [e, ...flatten(e.children)]);
@@ -99,6 +91,7 @@ function baseName(path: string): string {
 }
 
 export default function Sandboxes({ onRecovered }: { onRecovered: (bytes: number) => void }) {
+  const { t } = useTranslation();
   const [report, setReport] = useState<SbReport | null>(null);
   const [scanning, setScanning] = useState(false);
   const [scanProgress, setScanProgress] = useState<Progress | null>(null);
@@ -226,7 +219,9 @@ export default function Sandboxes({ onRecovered }: { onRecovered: (bytes: number
   });
 
   const label = (entry: SbEntry, pkg: SbPackage) =>
-    `${pkg.name} · ${entry.rel}${entry.mode === "contents" ? " (what is inside)" : ""}`;
+    entry.mode === "contents"
+      ? t("sandboxes.item_label_contents", { pkg: pkg.name, rel: entry.rel })
+      : `${pkg.name} · ${entry.rel}`;
 
   const renderEntry = (entry: SbEntry, pkg: SbPackage, depth: number) => {
     const hasKids = entry.children.length > 0;
@@ -239,16 +234,16 @@ export default function Sandboxes({ onRecovered }: { onRecovered: (bytes: number
             checked={selected.has(entry.path)}
             disabled={!entry.removable || busy}
             onChange={() => toggle(entry)}
-            title={entry.removable ? undefined : "Jharu does not offer to remove this one"}
+            title={entry.removable ? undefined : t("sandboxes.not_removable_title")}
           />
           <div className="model-main">
             <div className="finding-title">
               <span className="finding-name">{entry.label}</span>
               <span className={`badge safety-${entry.safety}`}>
-                {entry.safety === "safe" ? "Safe" : entry.safety === "caution" ? "Caution" : "Risky"}
+                {t(`sandboxes.safety.${entry.safety}`)}
               </span>
               <span className="model-meta">
-                {entry.what} · {BASIS[entry.basis]}
+                {entry.what} · {t(`sandboxes.basis.${entry.basis}`)}
               </span>
             </div>
             <code className="finding-path">{entry.rel}</code>
@@ -258,18 +253,18 @@ export default function Sandboxes({ onRecovered }: { onRecovered: (bytes: number
                   <span className="reason-mark" aria-hidden>
                     {r.level === "ok" ? "✓" : r.level === "warn" ? "!" : "✕"}
                   </span>
-                  {r.text}
+                  {translateBackendText(r.text)}
                 </li>
               ))}
             </ul>
             {entry.appears_as && (
               <p className="model-meta sb-sees">
-                The app itself sees this folder as <code>{entry.appears_as}</code>
+                {t("sandboxes.appears_as_prefix")} <code>{entry.appears_as}</code>
               </p>
             )}
             {entry.removable && entry.mode === "contents" && (
               <p className="model-meta sb-sees">
-                Jharu moves what is inside to the {BIN} and keeps the folder, which the app expects to find.
+                {t("sandboxes.moves_contents", { context: PLATFORM_CONTEXT })}
               </p>
             )}
             {hasKids && (
@@ -280,7 +275,9 @@ export default function Sandboxes({ onRecovered }: { onRecovered: (bytes: number
                   toggleIn(setCollapsed, entry.path);
                 }}
               >
-                {isCollapsed ? `Show the ${entry.children.length} parts` : "Hide the parts"}
+                {isCollapsed
+                  ? t("sandboxes.show_parts", { count: entry.children.length })
+                  : t("sandboxes.hide_parts")}
               </button>
             )}
           </div>
@@ -294,7 +291,7 @@ export default function Sandboxes({ onRecovered }: { onRecovered: (bytes: number
               invoke("reveal_path", { path: entry.path }).catch((err) => setError(String(err)));
             }}
           >
-            Show
+            {t("sandboxes.show")}
           </button>
         </label>
         {hasKids && !isCollapsed && entry.children.map((c) => renderEntry(c, pkg, depth + 1))}
@@ -319,7 +316,7 @@ export default function Sandboxes({ onRecovered }: { onRecovered: (bytes: number
     );
   };
 
-  const title = `Move ${chosen.length} folder${chosen.length === 1 ? "" : "s"} to the ${BIN}?`;
+  const title = t("sandboxes.confirm_title", { context: PLATFORM_CONTEXT, count: chosen.length });
 
   return (
     <>
@@ -340,22 +337,18 @@ export default function Sandboxes({ onRecovered }: { onRecovered: (bytes: number
 
       <div className="view-head">
         <div>
-          <h2 className="view-title">App sandboxes</h2>
-          <p className="view-sub">
-            {isWindows
-              ? "The private copies of AppData that Store and packaged apps keep. Explorer and most cleaners never show them."
-              : "The private containers that sandboxed Mac apps keep in ~/Library/Containers and Group Containers."}
-          </p>
+          <h2 className="view-title">{t("sandboxes.title")}</h2>
+          <p className="view-sub">{t("sandboxes.sub", { context: PLATFORM_CONTEXT })}</p>
         </div>
         <button className="btn" onClick={scan} disabled={busy}>
-          {scanning ? "Scanning…" : "Rescan"}
+          {scanning ? t("sandboxes.scanning") : t("sandboxes.rescan")}
         </button>
       </div>
 
       {error && (
         <div className="banner-error">
           <span>{error}</span>
-          <button className="btn-ghost" onClick={() => setError(null)}>Dismiss</button>
+          <button className="btn-ghost" onClick={() => setError(null)}>{t("sandboxes.dismiss")}</button>
         </div>
       )}
 
@@ -363,11 +356,16 @@ export default function Sandboxes({ onRecovered }: { onRecovered: (bytes: number
         <div className="banner-info wt-progress">
           <div className="meter-head">
             <span>
-              Measuring app sandboxes
+              {t("sandboxes.measuring")}
               {scanProgress?.current && ` · ${scanProgress.current}`}
             </span>
             <span className="meter-value">
-              {scanProgress ? `${Math.min(scanProgress.done, scanProgress.total)} of ${scanProgress.total}` : ""}
+              {scanProgress
+                ? t("sandboxes.progress_of", {
+                    done: formatNumber(Math.min(scanProgress.done, scanProgress.total)),
+                    total: formatNumber(scanProgress.total),
+                  })
+                : ""}
             </span>
           </div>
           <div className="meter-track">
@@ -380,9 +378,9 @@ export default function Sandboxes({ onRecovered }: { onRecovered: (bytes: number
             />
           </div>
           <div className="sb-progress-foot">
-            <p className="model-meta">A sandbox can hold tens of gigabytes, so this can take a minute.</p>
+            <p className="model-meta">{t("sandboxes.scan_hint")}</p>
             <button className="btn-ghost sm" disabled={stopping} onClick={() => stop(scanToken.current)}>
-              {stopping ? "Stopping…" : "Stop"}
+              {stopping ? t("sandboxes.stopping") : t("sandboxes.stop")}
             </button>
           </div>
         </div>
@@ -392,11 +390,14 @@ export default function Sandboxes({ onRecovered }: { onRecovered: (bytes: number
         <div className="banner-info wt-progress">
           <div className="meter-head">
             <span>
-              Moving sandbox folders to the {BIN}
+              {t("sandboxes.moving_progress", { context: PLATFORM_CONTEXT })}
               {progress.current && ` · ${progress.current}`}
             </span>
             <span className="meter-value">
-              {Math.min(progress.done, progress.total)} of {progress.total}
+              {t("sandboxes.progress_of", {
+                done: formatNumber(Math.min(progress.done, progress.total)),
+                total: formatNumber(progress.total),
+              })}
             </span>
           </div>
           <div className="meter-track">
@@ -407,10 +408,10 @@ export default function Sandboxes({ onRecovered }: { onRecovered: (bytes: number
           </div>
           <div className="sb-progress-foot">
             <p className="model-meta">
-              Jharu finishes the folder it is on, then stops. What was already moved stays in the {BIN}.
+              {t("sandboxes.remove_hint", { context: PLATFORM_CONTEXT })}
             </p>
             <button className="btn-ghost sm" disabled={stopping} onClick={() => stop(removeToken.current)}>
-              {stopping ? "Stopping…" : "Cancel"}
+              {stopping ? t("sandboxes.stopping") : t("sandboxes.cancel")}
             </button>
           </div>
         </div>
@@ -420,17 +421,22 @@ export default function Sandboxes({ onRecovered }: { onRecovered: (bytes: number
         <div className="banner-info">
           {outcome.removed.length > 0 && (
             <>
-              Moved {outcome.removed.length} folder{outcome.removed.length === 1 ? "" : "s"} to the {BIN} (
-              {formatBytes(outcome.freed_bytes)} freed).{" "}
+              {t("sandboxes.outcome.moved", {
+                context: PLATFORM_CONTEXT,
+                count: outcome.removed.length,
+                size: formatBytes(outcome.freed_bytes),
+              })}{" "}
             </>
           )}
           {outcome.cancelled && (
-            <>Stopped at your request; {outcome.not_attempted} not touched. </>
+            <>{t("sandboxes.outcome.cancelled", { count: outcome.not_attempted })} </>
           )}
-          {outcome.already_gone.length > 0 && <>{outcome.already_gone.length} had already disappeared. </>}
+          {outcome.already_gone.length > 0 && (
+            <>{t("sandboxes.outcome.already_gone", { count: outcome.already_gone.length })} </>
+          )}
           {outcome.partial.length > 0 && (
             <>
-              Emptied only in part:
+              {t("sandboxes.outcome.partial")}
               <ul className="wt-reasons">
                 {outcome.partial.map((s) => (
                   <li key={s}>{s}</li>
@@ -440,7 +446,7 @@ export default function Sandboxes({ onRecovered }: { onRecovered: (bytes: number
           )}
           {outcome.skipped.length > 0 && (
             <>
-              Skipped {outcome.skipped.length}:
+              {t("sandboxes.outcome.skipped", { count: outcome.skipped.length })}
               <ul className="wt-reasons">
                 {outcome.skipped.map((s) => (
                   <li key={s}>{s}</li>
@@ -453,88 +459,71 @@ export default function Sandboxes({ onRecovered }: { onRecovered: (bytes: number
             outcome.skipped.length === 0 &&
             outcome.already_gone.length === 0 &&
             !outcome.cancelled &&
-            "Nothing needed moving."}
+            t("sandboxes.outcome.nothing")}
         </div>
       )}
 
       {scanning && !report && (
         <div className="empty-state">
           <div className="spinner" />
-          <p>Listing installed apps and measuring each one's private folders…</p>
+          <p>{t("sandboxes.scanning_empty")}</p>
         </div>
       )}
 
       {report && !report.supported && (
-        <div className="banner-info">App sandboxes of this kind exist on Windows (Store apps) and macOS only.</div>
+        <div className="banner-info">{t("sandboxes.unsupported")}</div>
       )}
 
       {report && report.supported && (
         <>
           {report.cancelled && (
-            <div className="banner-info">The scan was stopped, so this list holds only what was measured.</div>
+            <div className="banner-info">{t("sandboxes.scan_stopped")}</div>
           )}
           {!report.inventory_known && (
-            <div className="banner-info">
-              Jharu could not read the list of installed apps, so it does not say which sandboxes belong to apps
-              you removed.
-            </div>
+            <div className="banner-info">{t("sandboxes.inventory_unknown")}</div>
           )}
 
           <section className="metrics">
             <div className="metric">
-              <span className="metric-label">In app sandboxes</span>
+              <span className="metric-label">{t("sandboxes.metrics.total")}</span>
               <span className="metric-value">{formatBytes(report.total_bytes)}</span>
             </div>
             <div className="metric accent">
-              <span className="metric-label">Safe to clear</span>
+              <span className="metric-label">{t("sandboxes.metrics.safe")}</span>
               <span className="metric-value">{formatBytes(report.safe_bytes)}</span>
             </div>
             <div className="metric">
-              <span className="metric-label">Left by removed apps</span>
+              <span className="metric-label">{t("sandboxes.metrics.orphaned")}</span>
               <span className="metric-value">{formatBytes(report.orphan_bytes)}</span>
             </div>
           </section>
 
           <div className="banner-info">
-            {isWindows ? (
-              <>
-                Windows runs Store and MSIX apps in a sandbox: what an app believes is its{" "}
-                <code>AppData\Local</code> and <code>AppData\Roaming</code> is really a private copy in{" "}
-                <code>LocalCache</code> inside its package folder. An app with this virtualization sees these
-                files as its normal AppData, so a cache here is rated like the real one. Green below means
-                rebuilt by the app, amber needs a look, red is the app's own data.
-              </>
-            ) : (
-              <>
-                A sandboxed Mac app keeps its files under <code>~/Library/Containers/&lt;bundle id&gt;/Data</code>,
-                and a developer's apps share <code>~/Library/Group Containers</code>. Caches there are rebuilt by
-                the app; Application Support and Documents are its own data.
-              </>
-            )}
+            {withCode(t("sandboxes.info_banner", { context: PLATFORM_CONTEXT }))}
           </div>
 
           <div className="filter-row">
             <div className="filter-tabs">
               <button className={`filter-tab ${filter === "all" ? "is-active" : ""}`} onClick={() => setFilter("all")}>
-                All ({packages.length})
+                {t("sandboxes.filters.all", { count: packages.length })}
               </button>
               <button className={`filter-tab ${filter === "left" ? "is-active" : ""}`} onClick={() => setFilter("left")}>
-                App removed ({leftCount})
+                {t("sandboxes.filters.removed", { count: leftCount })}
               </button>
               <button className={`filter-tab ${filter === "clean" ? "is-active" : ""}`} onClick={() => setFilter("clean")}>
-                Can free space ({cleanCount})
+                {t("sandboxes.filters.cleanable", { count: cleanCount })}
               </button>
               {tinyCount > 0 && (
                 <label className="sb-tiny">
-                  <input type="checkbox" checked={showTiny} onChange={(e) => setShowTiny(e.target.checked)} /> Show {tinyCount}{" "}
-                  under 1 MB
+                  <input type="checkbox" checked={showTiny} onChange={(e) => setShowTiny(e.target.checked)} />{" "}
+                  {t("sandboxes.show_tiny", { count: tinyCount })}
                 </label>
               )}
             </div>
             <div className="confirm">
               {chosen.length > 0 && (
                 <button className="btn-clean" disabled={busy} onClick={() => setConfirming(true)}>
-                  Move {chosen.length} selected ({formatBytes(chosenBytes)})
+                  {t("sandboxes.move_selected", { count: chosen.length, size: formatBytes(chosenBytes) })}
                 </button>
               )}
             </div>
@@ -542,7 +531,7 @@ export default function Sandboxes({ onRecovered }: { onRecovered: (bytes: number
 
           {visible.length === 0 && (
             <div className="empty-state">
-              <p>No app sandboxes match.</p>
+              <p>{t("sandboxes.empty_filtered")}</p>
             </div>
           )}
 
@@ -553,7 +542,7 @@ export default function Sandboxes({ onRecovered }: { onRecovered: (bytes: number
                 <div className="sb-head">
                   <button
                     className="expander"
-                    aria-label={isOpen ? "Collapse" : "Expand"}
+                    aria-label={isOpen ? t("sandboxes.collapse") : t("sandboxes.expand")}
                     aria-expanded={isOpen}
                     onClick={() => toggleIn(setOpen, pkg.root)}
                   >
@@ -563,22 +552,30 @@ export default function Sandboxes({ onRecovered }: { onRecovered: (bytes: number
                     <div className="finding-title">
                       <span className="finding-name">{pkg.name}</span>
                       <span className={`badge ${pkg.state === "orphaned" ? "safety-caution" : "stale"}`}>
-                        {STATE_LABEL[pkg.state]}
+                        {t(`sandboxes.state.${pkg.state}`)}
                       </span>
-                      {pkg.running.length > 0 && <span className="badge safety-caution">Running</span>}
-                      {pkg.system && <span className="badge stale">{isWindows ? "Windows component" : "System app"}</span>}
+                      {pkg.running.length > 0 && <span className="badge safety-caution">{t("sandboxes.running")}</span>}
+                      {pkg.system && (
+                        <span className="badge stale">
+                          {t("sandboxes.system_badge", { context: PLATFORM_CONTEXT })}
+                        </span>
+                      )}
                     </div>
                     <span className="model-meta">
                       {baseName(pkg.root)}
-                      {pkg.version && ` · version ${pkg.version}`}
+                      {pkg.version && ` · ${t("sandboxes.version", { version: pkg.version })}`}
                     </span>
                   </div>
                   <div className="finding-size">
                     <span className="size">{formatBytes(pkg.size_bytes)}</span>
-                    {pkg.safe_bytes > 0 && <span className="model-meta">{formatBytes(pkg.safe_bytes)} safe to clear</span>}
+                    {pkg.safe_bytes > 0 && (
+                      <span className="model-meta">
+                        {t("sandboxes.safe_amount", { size: formatBytes(pkg.safe_bytes) })}
+                      </span>
+                    )}
                   </div>
                   <button className="btn-ghost sm" onClick={() => invoke("reveal_path", { path: pkg.root }).catch((e) => setError(String(e)))}>
-                    Show
+                    {t("sandboxes.show")}
                   </button>
                 </div>
                 {renderBar(pkg)}
@@ -591,7 +588,7 @@ export default function Sandboxes({ onRecovered }: { onRecovered: (bytes: number
                             <span className="reason-mark" aria-hidden>
                               {r.level === "ok" ? "✓" : r.level === "warn" ? "!" : "✕"}
                             </span>
-                            {r.text}
+                            {translateBackendText(r.text)}
                           </li>
                         ))}
                       </ul>
@@ -603,12 +600,7 @@ export default function Sandboxes({ onRecovered }: { onRecovered: (bytes: number
             );
           })}
 
-          <p className="footnote">
-            Jharu moves only the folders it rates, never a whole sandbox, and checks each one again just before
-            moving it. It skips anything whose app is running and tells you why. Folders an app expects to find
-            (temporary files, web cache) keep their place; only what is inside moves. Risky folders hold the
-            app's own data and are shown for information only.
-          </p>
+          <p className="footnote">{t("sandboxes.footnote")}</p>
         </>
       )}
     </>

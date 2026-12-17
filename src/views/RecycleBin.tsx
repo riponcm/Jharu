@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { formatBytes, isWindows } from "../format";
+import { useTranslation } from "react-i18next";
+import { formatBytes, formatNumber } from "../format";
+import { PLATFORM_CONTEXT, translateBackendText } from "../i18n";
 import type { Reason, Safety } from "../types";
 import "../styles/bin.css";
 
-const BIN = isWindows ? "Recycle Bin" : "Trash";
 /// Rows drawn at once; a bin can hold tens of thousands of items.
 const PAGE = 150;
 
@@ -97,27 +98,8 @@ function inScope(i: BinItem, scope: Scope, days: number): boolean {
   return i.by_jharu && old;
 }
 
-function agoLabel(days: number | null): string {
-  if (days == null) return "at an unknown time";
-  if (days < 1) return "today";
-  if (days === 1) return "yesterday";
-  if (days < 30) return `${days} days ago`;
-  if (days < 365) return `${Math.round(days / 30)} mo ago`;
-  return `${(days / 365).toFixed(1)} yr ago`;
-}
-
-function whenLabel(unixSeconds: number): string {
-  return new Date(unixSeconds * 1000).toLocaleString(undefined, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
-}
-
-function plural(n: number, one: string, many: string): string {
-  return `${n.toLocaleString()} ${n === 1 ? one : many}`;
-}
-
 export default function RecycleBin({ onRecovered }: { onRecovered: (bytes: number) => void }) {
+  const { t, i18n } = useTranslation();
   const [tab, setTab] = useState<Tab>("bin");
   const [report, setReport] = useState<BinReport | null>(null);
   const [log, setLog] = useState<LogReport | null>(null);
@@ -239,12 +221,36 @@ export default function RecycleBin({ onRecovered }: { onRecovered: (bytes: numbe
   const reveal = (path: string) =>
     invoke("reveal_path", { path }).catch((e) => setError(String(e)));
 
+  const locale = i18n.resolvedLanguage || i18n.language || "en";
+
+  const deletedAgoLabel = (ageDays: number | null): string => {
+    if (ageDays == null) return t("recycle_bin.deleted_unknown");
+    if (ageDays < 1) return t("recycle_bin.deleted_today");
+    if (ageDays === 1) return t("recycle_bin.deleted_yesterday");
+    if (ageDays < 30) return t("recycle_bin.deleted_days_ago", { count: ageDays });
+    if (ageDays < 365) return t("recycle_bin.deleted_months_ago", { count: Math.round(ageDays / 30) });
+    const years = new Intl.NumberFormat(locale, {
+      minimumFractionDigits: 1,
+      maximumFractionDigits: 1,
+    }).format(ageDays / 365);
+    return t("recycle_bin.deleted_years_ago", { years });
+  };
+
+  const whenLabel = (unixSeconds: number): string =>
+    new Date(unixSeconds * 1000).toLocaleString(locale, {
+      dateStyle: "medium",
+      timeStyle: "short",
+    });
+
+  const itemsLabel = (n: number): string =>
+    t("recycle_bin.items", { count: n, formatted: formatNumber(n) });
+
   const planTitle = (p: Plan) =>
     p.scope === "all"
-      ? `Empty the ${BIN}?`
+      ? t("recycle_bin.confirm_title_all", { context: PLATFORM_CONTEXT })
       : p.scope === "older"
-        ? `Empty items older than ${p.days} days?`
-        : `Empty Jharu's items older than ${p.days} days?`;
+        ? t("recycle_bin.confirm_title_older", { count: p.days })
+        : t("recycle_bin.confirm_title_jharu_older", { count: p.days });
 
   const restorable = (log?.entries ?? []).filter((e) => e.in_bin && !e.destination_taken && e.bin_id);
 
@@ -255,37 +261,44 @@ export default function RecycleBin({ onRecovered }: { onRecovered: (bytes: numbe
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <h3 className="modal-title">{planTitle(plan)}</h3>
             <p className="modal-warn">
-              This deletes them permanently. It cannot be undone: once they leave the {BIN} they
-              cannot be restored, by Jharu or by anything else.
+              {t("recycle_bin.confirm_warn", { context: PLATFORM_CONTEXT })}
             </p>
             <p className="modal-body">
               {plan.scope === "jharu_older"
-                ? "Only items Jharu itself moved here are included. Your own deleted files stay."
+                ? t("recycle_bin.confirm_scope_jharu")
                 : plan.items.some((i) => !i.by_jharu)
-                  ? "This includes files you deleted yourself, not only what Jharu moved here."
-                  : "Everything included was moved here by Jharu."}{" "}
-              Each item is checked again just before it goes; anything that changed is skipped.
+                  ? t("recycle_bin.confirm_scope_mixed")
+                  : t("recycle_bin.confirm_scope_all_jharu")}{" "}
+              {t("recycle_bin.confirm_recheck")}
             </p>
             <div className="modal-items">
               {plan.items.slice(0, 4).map((i) => (
                 <code key={i.id} className="modal-item">{i.original_path ?? i.name}</code>
               ))}
               {plan.items.length > 4 && (
-                <span className="modal-more">and {(plan.items.length - 4).toLocaleString()} more</span>
+                <span className="modal-more">
+                  {t("recycle_bin.more", {
+                    count: plan.items.length - 4,
+                    formatted: formatNumber(plan.items.length - 4),
+                  })}
+                </span>
               )}
             </div>
             <div className="modal-total">
               <span>
-                {plural(plan.items.length, "item", "items")} · space freed
+                {t("recycle_bin.modal_total", {
+                  count: plan.items.length,
+                  formatted: formatNumber(plan.items.length),
+                })}
               </span>
               <strong>{formatBytes(plan.items.reduce((a, i) => a + i.size_bytes, 0))}</strong>
             </div>
             <div className="modal-actions">
               <button className="btn" onClick={() => setPlan(null)}>
-                No, keep them
+                {t("recycle_bin.keep_btn")}
               </button>
               <button className="btn-danger" onClick={purge} disabled={plan.items.length === 0}>
-                Delete permanently
+                {t("recycle_bin.delete_permanently_btn")}
               </button>
             </div>
           </div>
@@ -294,21 +307,22 @@ export default function RecycleBin({ onRecovered }: { onRecovered: (bytes: numbe
 
       <div className="view-head">
         <div>
-          <h2 className="view-title">{BIN}</h2>
+          <h2 className="view-title">{t("recycle_bin.title", { context: PLATFORM_CONTEXT })}</h2>
           <p className="view-sub">
-            What is waiting in the {BIN}, and everything Jharu has moved there — put it back or
-            empty it for real
+            {t("recycle_bin.sub", { context: PLATFORM_CONTEXT })}
           </p>
         </div>
         <button className="btn" onClick={refresh} disabled={loading || busy}>
-          {loading ? "Reading…" : "Rescan"}
+          {loading ? t("recycle_bin.reading") : t("recycle_bin.rescan")}
         </button>
       </div>
 
       {error && (
         <div className="banner-error">
           <span>{error}</span>
-          <button className="btn-ghost" onClick={() => setError(null)}>Dismiss</button>
+          <button className="btn-ghost" onClick={() => setError(null)}>
+            {t("recycle_bin.dismiss")}
+          </button>
         </div>
       )}
 
@@ -316,12 +330,16 @@ export default function RecycleBin({ onRecovered }: { onRecovered: (bytes: numbe
         <div className="banner-info bin-progress">
           <div className="meter-head">
             <span>
-              {progress.phase === "purge" ? `Emptying the ${BIN} permanently` : `Putting items back`}
+              {progress.phase === "purge"
+                ? t("recycle_bin.progress_purge", { context: PLATFORM_CONTEXT })
+                : t("recycle_bin.progress_restore")}
               {progress.current && ` · ${progress.current}`}
             </span>
             <span className="meter-value">
-              {Math.min(progress.done, progress.total).toLocaleString()} of{" "}
-              {progress.total.toLocaleString()}
+              {t("recycle_bin.progress_count", {
+                done: formatNumber(Math.min(progress.done, progress.total)),
+                total: formatNumber(progress.total),
+              })}
             </span>
           </div>
           <div className="meter-track">
@@ -335,7 +353,7 @@ export default function RecycleBin({ onRecovered }: { onRecovered: (bytes: numbe
           </div>
           {progress.phase === "purge" && (
             <button className="btn-ghost sm" onClick={cancel}>
-              Stop after this batch
+              {t("recycle_bin.stop_after_batch")}
             </button>
           )}
         </div>
@@ -343,13 +361,20 @@ export default function RecycleBin({ onRecovered }: { onRecovered: (bytes: numbe
 
       {purged && !progress && (
         <div className="banner-info">
-          {purged.cancelled && "Stopped. "}
-          Permanently deleted {plural(purged.purged, "item", "items")} ({formatBytes(purged.freed_bytes)}).{" "}
+          {purged.cancelled && `${t("recycle_bin.stopped")} `}
+          {t("recycle_bin.purged_summary", {
+            count: purged.purged,
+            formatted: formatNumber(purged.purged),
+            size: formatBytes(purged.freed_bytes),
+          })}{" "}
           {purged.already_gone > 0 &&
-            `${plural(purged.already_gone, "item was", "items were")} already gone. `}
+            `${t("recycle_bin.already_gone", {
+              count: purged.already_gone,
+              formatted: formatNumber(purged.already_gone),
+            })} `}
           {purged.skipped.length > 0 && (
             <>
-              Skipped {purged.skipped.length}:
+              {t("recycle_bin.skipped_heading", { formatted: formatNumber(purged.skipped.length) })}
               <ul className="bin-list-plain">
                 {purged.skipped.slice(0, 8).map((s) => (
                   <li key={s}>{s}</li>
@@ -363,11 +388,16 @@ export default function RecycleBin({ onRecovered }: { onRecovered: (bytes: numbe
       {restored && !progress && (
         <div className="banner-info">
           {restored.restored.length > 0 && (
-            <>Put back {plural(restored.restored.length, "item", "items")}. </>
+            <>
+              {t("recycle_bin.restored_summary", {
+                count: restored.restored.length,
+                formatted: formatNumber(restored.restored.length),
+              })}{" "}
+            </>
           )}
           {restored.skipped.length > 0 && (
             <>
-              Skipped {restored.skipped.length}:
+              {t("recycle_bin.skipped_heading", { formatted: formatNumber(restored.skipped.length) })}
               <ul className="bin-list-plain">
                 {restored.skipped.slice(0, 8).map((s) => (
                   <li key={s}>{s}</li>
@@ -375,20 +405,22 @@ export default function RecycleBin({ onRecovered }: { onRecovered: (bytes: numbe
               </ul>
             </>
           )}
-          {restored.restored.length === 0 && restored.skipped.length === 0 && "Nothing to put back."}
+          {restored.restored.length === 0 &&
+            restored.skipped.length === 0 &&
+            t("recycle_bin.nothing_to_restore")}
         </div>
       )}
 
       {loading && !report && (
         <div className="empty-state">
           <div className="spinner" />
-          <p>Reading the {BIN}…</p>
+          <p>{t("recycle_bin.reading_empty", { context: PLATFORM_CONTEXT })}</p>
         </div>
       )}
 
       {report && !report.supported && (
         <div className="banner-info">
-          Jharu can manage the {BIN} on Windows and macOS only.
+          {t("recycle_bin.unsupported", { context: PLATFORM_CONTEXT })}
         </div>
       )}
 
@@ -396,19 +428,21 @@ export default function RecycleBin({ onRecovered }: { onRecovered: (bytes: numbe
         <>
           <section className="metrics">
             <div className="metric accent">
-              <span className="metric-label">In the {BIN}</span>
+              <span className="metric-label">
+                {t("recycle_bin.metrics.in_bin", { context: PLATFORM_CONTEXT })}
+              </span>
               <span className="metric-value">{formatBytes(report.total_bytes)}</span>
-              <span className="metric-sub">{plural(report.total_items, "item", "items")}</span>
+              <span className="metric-sub">{itemsLabel(report.total_items)}</span>
             </div>
             <div className="metric">
-              <span className="metric-label">Moved here by Jharu</span>
+              <span className="metric-label">{t("recycle_bin.metrics.moved_by_jharu")}</span>
               <span className="metric-value">{formatBytes(report.jharu_bytes)}</span>
-              <span className="metric-sub">{plural(report.jharu_items, "item", "items")}</span>
+              <span className="metric-sub">{itemsLabel(report.jharu_items)}</span>
             </div>
             <div className="metric">
-              <span className="metric-label">Your own deleted files</span>
+              <span className="metric-label">{t("recycle_bin.metrics.your_own")}</span>
               <span className="metric-value">{formatBytes(report.other_bytes)}</span>
-              <span className="metric-sub">{plural(report.other_items, "item", "items")}</span>
+              <span className="metric-sub">{itemsLabel(report.other_items)}</span>
             </div>
           </section>
 
@@ -418,13 +452,18 @@ export default function RecycleBin({ onRecovered }: { onRecovered: (bytes: numbe
                 className={`filter-tab ${tab === "bin" ? "is-active" : ""}`}
                 onClick={() => setTab("bin")}
               >
-                In the {BIN} ({report.total_items.toLocaleString()})
+                {t("recycle_bin.tabs.in_bin", {
+                  context: PLATFORM_CONTEXT,
+                  formatted: formatNumber(report.total_items),
+                })}
               </button>
               <button
                 className={`filter-tab ${tab === "log" ? "is-active" : ""}`}
                 onClick={() => setTab("log")}
               >
-                Restore log ({(log?.total_logged ?? 0).toLocaleString()})
+                {t("recycle_bin.tabs.restore_log", {
+                  formatted: formatNumber(log?.total_logged ?? 0),
+                })}
               </button>
             </div>
           </div>
@@ -435,9 +474,11 @@ export default function RecycleBin({ onRecovered }: { onRecovered: (bytes: numbe
 
               <section className="bin-empty-panel">
                 <div className="bin-empty-head">
-                  <h2 className="section-title">Empty the {BIN}</h2>
+                  <h2 className="section-title">
+                    {t("recycle_bin.empty_panel.title", { context: PLATFORM_CONTEXT })}
+                  </h2>
                   <label className="bin-days">
-                    Older than
+                    {t("recycle_bin.empty_panel.older_than")}
                     <input
                       type="number"
                       min={0}
@@ -446,7 +487,7 @@ export default function RecycleBin({ onRecovered }: { onRecovered: (bytes: numbe
                       onChange={(e) => setDays(parseInt(e.target.value, 10))}
                       disabled={busy}
                     />
-                    days
+                    {t("recycle_bin.empty_panel.days")}
                   </label>
                 </div>
                 <div className="bin-empty-actions">
@@ -455,28 +496,36 @@ export default function RecycleBin({ onRecovered }: { onRecovered: (bytes: numbe
                     disabled={busy || counts.jharuOlder.n === 0}
                     onClick={() => choose("jharu_older")}
                   >
-                    Jharu's items older than {days0} days · {counts.jharuOlder.n.toLocaleString()} ·{" "}
-                    {formatBytes(counts.jharuOlder.bytes)}
+                    {t("recycle_bin.empty_panel.jharu_older", {
+                      count: days0,
+                      items: formatNumber(counts.jharuOlder.n),
+                      size: formatBytes(counts.jharuOlder.bytes),
+                    })}
                   </button>
                   <button
                     className="btn-clean"
                     disabled={busy || counts.older.n === 0}
                     onClick={() => choose("older")}
                   >
-                    Everything older than {days0} days · {counts.older.n.toLocaleString()} ·{" "}
-                    {formatBytes(counts.older.bytes)}
+                    {t("recycle_bin.empty_panel.all_older", {
+                      count: days0,
+                      items: formatNumber(counts.older.n),
+                      size: formatBytes(counts.older.bytes),
+                    })}
                   </button>
                   <button
                     className="btn-clean"
                     disabled={busy || counts.all.n === 0}
                     onClick={() => choose("all")}
                   >
-                    Empty everything · {counts.all.n.toLocaleString()} · {formatBytes(counts.all.bytes)}
+                    {t("recycle_bin.empty_panel.all", {
+                      items: formatNumber(counts.all.n),
+                      size: formatBytes(counts.all.bytes),
+                    })}
                   </button>
                 </div>
                 <p className="model-meta">
-                  Emptying is permanent. Jharu asks once more with the total before it deletes
-                  anything.
+                  {t("recycle_bin.empty_panel.note")}
                 </p>
               </section>
 
@@ -484,9 +533,9 @@ export default function RecycleBin({ onRecovered }: { onRecovered: (bytes: numbe
                 <div className="filter-tabs">
                   {(
                     [
-                      ["all", `All (${report.total_items.toLocaleString()})`],
-                      ["jharu", `Moved by Jharu (${report.jharu_items.toLocaleString()})`],
-                      ["other", `Your own (${report.other_items.toLocaleString()})`],
+                      ["all", t("recycle_bin.filters.all", { formatted: formatNumber(report.total_items) })],
+                      ["jharu", t("recycle_bin.filters.jharu", { formatted: formatNumber(report.jharu_items) })],
+                      ["other", t("recycle_bin.filters.own", { formatted: formatNumber(report.other_items) })],
                     ] as [Filter, string][]
                   ).map(([id, label]) => (
                     <button
@@ -507,8 +556,8 @@ export default function RecycleBin({ onRecovered }: { onRecovered: (bytes: numbe
                 <div className="empty-state">
                   <p>
                     {report.total_items === 0
-                      ? `The ${BIN} is empty.`
-                      : "Nothing in this group."}
+                      ? t("recycle_bin.empty_bin", { context: PLATFORM_CONTEXT })
+                      : t("recycle_bin.empty_group")}
                   </p>
                 </div>
               )}
@@ -524,7 +573,8 @@ export default function RecycleBin({ onRecovered }: { onRecovered: (bytes: numbe
                           {i.source && <span className="badge cat-dev_cache">{i.source}</span>}
                         </div>
                         <span className="model-meta">
-                          {i.is_dir ? "Folder" : "File"} · deleted {agoLabel(i.age_days)}
+                          {i.is_dir ? t("recycle_bin.kind_folder") : t("recycle_bin.kind_file")} ·{" "}
+                          {deletedAgoLabel(i.age_days)}
                           {i.deleted_at != null && ` (${whenLabel(i.deleted_at)})`}
                         </span>
                         {i.original_folder && <code className="finding-path">{i.original_folder}</code>}
@@ -534,7 +584,7 @@ export default function RecycleBin({ onRecovered }: { onRecovered: (bytes: numbe
                               <span className="reason-mark" aria-hidden>
                                 {r.level === "ok" ? "✓" : r.level === "warn" ? "!" : "✕"}
                               </span>
-                              {r.text}
+                              {translateBackendText(r.text)}
                             </li>
                           ))}
                         </ul>
@@ -547,12 +597,12 @@ export default function RecycleBin({ onRecovered }: { onRecovered: (bytes: numbe
                         disabled={busy || !i.original_path}
                         title={
                           i.original_path
-                            ? `Put back at ${i.original_path}`
-                            : "Jharu does not know where this came from"
+                            ? t("recycle_bin.put_back_at", { path: i.original_path })
+                            : t("recycle_bin.put_back_unknown_origin")
                         }
                         onClick={() => restore([i.id])}
                       >
-                        Put back
+                        {t("recycle_bin.put_back")}
                       </button>
                     </div>
                   ))}
@@ -561,8 +611,10 @@ export default function RecycleBin({ onRecovered }: { onRecovered: (bytes: numbe
               {visible.length > shown && (
                 <div className="bin-more">
                   <button className="btn" onClick={() => setShown((s) => s + PAGE)}>
-                    Show {Math.min(PAGE, visible.length - shown).toLocaleString()} more (
-                    {(visible.length - shown).toLocaleString()} not shown)
+                    {t("recycle_bin.show_more_count", {
+                      more: formatNumber(Math.min(PAGE, visible.length - shown)),
+                      remaining: formatNumber(visible.length - shown),
+                    })}
                   </button>
                 </div>
               )}
@@ -572,17 +624,19 @@ export default function RecycleBin({ onRecovered }: { onRecovered: (bytes: numbe
           {tab === "log" && log && (
             <>
               <div className="banner-info">
-                Jharu writes down everything it moves to the {BIN}: where it was, how big, when,
-                and which tab did it. Items that are still in the {BIN} can be put back with one
-                click. Once an item leaves the {BIN} (restored, or emptied) it stays in the log
-                for the record but cannot be put back.
+                {t("recycle_bin.log.intro", { context: PLATFORM_CONTEXT })}
               </div>
               <div className="filter-row">
                 <span className="model-meta">
-                  {log.in_bin.toLocaleString()} of {log.total_logged.toLocaleString()} logged items
-                  are still in the {BIN}
+                  {t("recycle_bin.log.status", {
+                    context: PLATFORM_CONTEXT,
+                    inBin: formatNumber(log.in_bin),
+                    total: formatNumber(log.total_logged),
+                  })}
                   {log.total_logged > log.entries.length &&
-                    ` · showing the newest ${log.entries.length}`}
+                    t("recycle_bin.log.showing_newest", {
+                      formatted: formatNumber(log.entries.length),
+                    })}
                 </span>
                 {restorable.length > 0 && (
                   <button
@@ -590,13 +644,15 @@ export default function RecycleBin({ onRecovered }: { onRecovered: (bytes: numbe
                     disabled={busy}
                     onClick={() => restore(restorable.map((e) => e.bin_id as string))}
                   >
-                    Put back all {restorable.length.toLocaleString()} that can be
+                    {t("recycle_bin.log.restore_all", {
+                      formatted: formatNumber(restorable.length),
+                    })}
                   </button>
                 )}
               </div>
               {log.entries.length === 0 ? (
                 <div className="empty-state">
-                  <p>Nothing logged yet. Items Jharu moves to the {BIN} will appear here.</p>
+                  <p>{t("recycle_bin.log.empty", { context: PLATFORM_CONTEXT })}</p>
                 </div>
               ) : (
                 <div className="findings">
@@ -606,12 +662,19 @@ export default function RecycleBin({ onRecovered }: { onRecovered: (bytes: numbe
                         <div className="finding-title">
                           <span className="finding-name">{e.name}</span>
                           <span className="badge cat-dev_cache">{e.source}</span>
-                          {!e.in_bin && <span className="badge stale">Left the {BIN}</span>}
+                          {!e.in_bin && (
+                            <span className="badge stale">
+                              {t("recycle_bin.log.left_bin", { context: PLATFORM_CONTEXT })}
+                            </span>
+                          )}
                         </div>
                         <span className="model-meta">
-                          Moved {whenLabel(e.time)} · {formatBytes(e.size_bytes)}
-                          {!e.in_bin && " · restored or emptied since"}
-                          {e.in_bin && e.destination_taken && " · something is at the original place now"}
+                          {t("recycle_bin.log.moved_meta", {
+                            when: whenLabel(e.time),
+                            size: formatBytes(e.size_bytes),
+                          })}
+                          {!e.in_bin && t("recycle_bin.log.restored_or_emptied")}
+                          {e.in_bin && e.destination_taken && t("recycle_bin.log.destination_taken")}
                         </span>
                         <code className="finding-path">{e.path}</code>
                       </div>
@@ -621,16 +684,16 @@ export default function RecycleBin({ onRecovered }: { onRecovered: (bytes: numbe
                           disabled={busy || e.destination_taken}
                           title={
                             e.destination_taken
-                              ? "Move or rename what is there first; Jharu never overwrites"
-                              : `Put back at ${e.path}`
+                              ? t("recycle_bin.log.destination_taken_hint")
+                              : t("recycle_bin.put_back_at", { path: e.path })
                           }
                           onClick={() => restore([e.bin_id as string])}
                         >
-                          Put back
+                          {t("recycle_bin.put_back")}
                         </button>
                       ) : (
                         <button className="btn-ghost sm" onClick={() => reveal(e.path)}>
-                          Show
+                          {t("recycle_bin.show")}
                         </button>
                       )}
                     </div>
@@ -640,7 +703,7 @@ export default function RecycleBin({ onRecovered }: { onRecovered: (bytes: numbe
               {log.entries.length > shown && (
                 <div className="bin-more">
                   <button className="btn" onClick={() => setShown((s) => s + PAGE)}>
-                    Show more
+                    {t("recycle_bin.log.show_more")}
                   </button>
                 </div>
               )}
@@ -648,9 +711,7 @@ export default function RecycleBin({ onRecovered }: { onRecovered: (bytes: numbe
           )}
 
           <p className="footnote">
-            Rating: what Jharu removed from a cache that its tool rebuilds by itself is safe to empty;
-            everything else is your own data or Jharu cannot tell what it is, so it is marked
-            "check first". Putting an item back never overwrites a file that is already in its place.
+            {t("recycle_bin.footnote")}
           </p>
         </>
       )}

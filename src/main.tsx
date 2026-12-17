@@ -3,6 +3,9 @@ import ReactDOM from "react-dom/client";
 import App from "./App";
 import Gadget from "./gadget/Gadget";
 import { isMac } from "./format";
+import { initLocaleSync } from "./i18n";
+
+initLocaleSync();
 
 // The floating gadget is a second window on the same page, opened with
 // ?view=gadget (see gadget.rs).
