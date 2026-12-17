@@ -12,6 +12,7 @@ mod dupes;
 mod gadget;
 mod health;
 mod history;
+mod i18n;
 mod junk;
 mod models;
 mod overview;
@@ -122,6 +123,7 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
+            i18n::init(app.handle());
             autocare::start(app.handle().clone());
             gadget::restore(app.handle());
             // The window draws its own title bar on Windows (TitleBar.tsx).
@@ -198,6 +200,9 @@ pub fn run() {
             gadget::gadget_snapshot,
             gadget::gadget_fit,
             gadget::gadget_open_main,
+            i18n::locale_get,
+            i18n::locale_set,
+            i18n::locale_sync,
             overview::overview_quick,
             overview::overview_cleanable,
             overview::overview_star_done,

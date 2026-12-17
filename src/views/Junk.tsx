@@ -1,41 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { formatBytes, isWindows } from "../format";
+import { useTranslation } from "react-i18next";
+import { formatBytes, formatNumber } from "../format";
+import { PLATFORM_CONTEXT, translateBackendText } from "../i18n";
 import ConfirmClean from "../components/ConfirmClean";
 import type { CleanOutcome, JunkGroup, JunkItem, LocationOutcome } from "../types";
 
-const BIN = isWindows ? "Recycle Bin" : "Trash";
-
-/// Plain-language summary of a contents clean, or null when there is nothing
-/// worth saying beyond the error banner.
-function describe(o: LocationOutcome, adminLabels: string[]): string | null {
-  const parts: string[] = [];
-  if (o.moved > 0) {
-    parts.push(
-      `Moved ${o.moved.toLocaleString()} item${o.moved === 1 ? "" : "s"} (${formatBytes(o.freed_bytes)}) to the ${BIN}.`
-    );
-  }
-  if (o.left > 0) {
-    const names = o.left_names.length ? ` (${o.left_names.join(", ")}${o.left > o.left_names.length ? ", …" : ""})` : "";
-    parts.push(
-      `${o.left.toLocaleString()} ${o.left === 1 ? "item is" : "items are"} open in a running program and stayed${names}. They usually clear after a restart.`
-    );
-  }
-  if (o.recent > 0) {
-    parts.push(
-      `${o.recent.toLocaleString()} ${o.recent === 1 ? "item" : "items"} changed in the last day ${o.recent === 1 ? "was" : "were"} left alone, in case a program still needs ${o.recent === 1 ? "it" : "them"}.`
-    );
-  }
-  if (o.admin_declined) {
-    parts.push(
-      `Administrator permission was declined, so ${adminLabels.join(", ") || "the system folders"} ${adminLabels.length === 1 ? "was" : "were"} left as ${adminLabels.length === 1 ? "it was" : "they were"}.`
-    );
-  }
-  return parts.length ? parts.join(" ") : null;
-}
-
 export default function Junk({ onRecovered }: { onRecovered: (bytes: number) => void }) {
+  const { t } = useTranslation();
   const [groups, setGroups] = useState<JunkGroup[] | null>(null);
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -111,9 +84,56 @@ export default function Junk({ onRecovered }: { onRecovered: (bytes: number) => 
     }
   };
 
+  /// Plain-language summary of a contents clean, or null when there is nothing
+  /// worth saying beyond the error banner.
+  const describe = (o: LocationOutcome, adminLabels: string[]): string | null => {
+    const parts: string[] = [];
+    if (o.moved > 0) {
+      parts.push(
+        t("junk.outcome.moved", {
+          context: PLATFORM_CONTEXT,
+          count: o.moved,
+          formatted: formatNumber(o.moved),
+          size: formatBytes(o.freed_bytes),
+        }),
+      );
+    }
+    if (o.left > 0) {
+      const names = o.left_names.length
+        ? ` (${o.left_names.join(", ")}${o.left > o.left_names.length ? ", …" : ""})`
+        : "";
+      parts.push(
+        t("junk.outcome.left_open", {
+          count: o.left,
+          formatted: formatNumber(o.left),
+          names,
+        }),
+      );
+    }
+    if (o.recent > 0) {
+      parts.push(
+        t("junk.outcome.recent", {
+          count: o.recent,
+          formatted: formatNumber(o.recent),
+        }),
+      );
+    }
+    if (o.admin_declined) {
+      parts.push(
+        adminLabels.length > 0
+          ? t("junk.outcome.admin_declined_targets", {
+              count: adminLabels.length,
+              targets: adminLabels.join(", "),
+            })
+          : t("junk.outcome.admin_declined_generic"),
+      );
+    }
+    return parts.length ? parts.join(" ") : null;
+  };
+
   const progressLabel = (label: string) =>
     label === "admin"
-      ? "Waiting for the administrator helper — approve the Windows prompt if it is showing"
+      ? t("junk.waiting_admin")
       : groups?.flatMap((g) => g.items).find((i) => i.location === label)?.label ?? label;
 
   const total = groups?.filter((g) => g.cleanable).reduce((a, g) => a + g.total_bytes, 0) ?? 0;
@@ -136,7 +156,10 @@ export default function Junk({ onRecovered }: { onRecovered: (bytes: number) => 
             <span>{progressLabel(progress.label)}</span>
             {progress.total > 0 && (
               <span className="meter-value">
-                {progress.done.toLocaleString()} of {progress.total.toLocaleString()} items
+                {t("junk.progress_items", {
+                  done: formatNumber(progress.done),
+                  total: formatNumber(progress.total),
+                })}
               </span>
             )}
           </div>
@@ -152,7 +175,7 @@ export default function Junk({ onRecovered }: { onRecovered: (bytes: number) => 
             </div>
           )}
           <p className="model-meta">
-            Folders with many small files take a while to move to the {BIN}.
+            {t("junk.progress_hint", { context: PLATFORM_CONTEXT })}
           </p>
         </div>
       )}
@@ -160,7 +183,7 @@ export default function Junk({ onRecovered }: { onRecovered: (bytes: number) => 
       {notice && (
         <div className="banner-info">
           {notice}{" "}
-          <button className="btn-ghost sm" onClick={() => setNotice(null)}>Dismiss</button>
+          <button className="btn-ghost sm" onClick={() => setNotice(null)}>{t("junk.dismiss")}</button>
         </div>
       )}
     </>
@@ -174,8 +197,8 @@ export default function Junk({ onRecovered }: { onRecovered: (bytes: number) => 
             pendingGroup
               ? {
                   kind: pendingKind,
-                  title: `Clean ${pendingGroup.title}?`,
-                  items: pendingSafe.map((i) => i.label),
+                  title: t("junk.confirm_group", { title: translateBackendText(pendingGroup.title) }),
+                  items: pendingSafe.map((i) => translateBackendText(i.label)),
                   bytes: pendingSafe.reduce((a, i) => a + i.size_bytes, 0),
                   risky: false,
                   admin: pendingAdmin,
@@ -183,8 +206,8 @@ export default function Junk({ onRecovered }: { onRecovered: (bytes: number) => 
               : {
                   kind: pendingKind,
                   title: pendingItem!.location
-                    ? `Clean out ${pendingItem!.label}?`
-                    : `Move ${pendingItem!.label} to the ${BIN}?`,
+                    ? t("junk.confirm_location", { label: translateBackendText(pendingItem!.label) })
+                    : t("junk.confirm_move", { context: PLATFORM_CONTEXT, label: translateBackendText(pendingItem!.label) }),
                   items: [pendingItem!.path],
                   bytes: pendingItem!.size_bytes,
                   risky: !pendingItem!.safe,
@@ -203,41 +226,39 @@ export default function Junk({ onRecovered }: { onRecovered: (bytes: number) => 
 
       <div className="view-head">
         <div>
-          <h2 className="view-title">Junk files</h2>
-          <p className="view-sub">
-            Not caches — forgotten files that quietly take up space
-          </p>
+          <h2 className="view-title">{t("junk.title")}</h2>
+          <p className="view-sub">{t("junk.sub")}</p>
         </div>
         <button className="btn" onClick={scan} disabled={scanning}>
-          {scanning ? "Scanning…" : "Rescan"}
+          {scanning ? t("junk.scanning") : t("junk.rescan")}
         </button>
       </div>
 
       {error && (
         <div className="banner-error">
           <span>{error}</span>
-          <button className="btn-ghost" onClick={() => setError(null)}>Dismiss</button>
+          <button className="btn-ghost" onClick={() => setError(null)}>{t("junk.dismiss")}</button>
         </div>
       )}
 
       {scanning && !groups && (
         <div className="empty-state">
           <div className="spinner" />
-          <p>Looking for installers, backups, logs, and large unused files…</p>
+          <p>{t("junk.scanning_empty")}</p>
         </div>
       )}
 
       {groups && (
         <section className="metrics" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }}>
           <div className="metric accent">
-            <span className="metric-label">Junk found</span>
+            <span className="metric-label">{t("junk.metrics.found")}</span>
             <span className="metric-value">{formatBytes(total)}</span>
           </div>
         </section>
       )}
 
       {groups?.length === 0 && (
-        <div className="empty-state"><p>No junk found — nice and tidy.</p></div>
+        <div className="empty-state"><p>{t("junk.empty")}</p></div>
       )}
 
       {groups?.map((g) => {
@@ -247,9 +268,9 @@ export default function Junk({ onRecovered }: { onRecovered: (bytes: number) => 
           <div key={g.id} className="browser-card">
             <div className="browser-head">
               <div>
-                <span className="finding-name">{g.title}</span>
+                <span className="finding-name">{translateBackendText(g.title)}</span>
                 <span className="view-sub" style={{ marginLeft: 10 }}>{formatBytes(g.total_bytes)}</span>
-                <p className="view-sub" style={{ marginTop: 2 }}>{g.note}</p>
+                <p className="view-sub" style={{ marginTop: 2 }}>{translateBackendText(g.note)}</p>
               </div>
               {g.cleanable && safeItems.length > 0 && (
                 <button
@@ -257,7 +278,9 @@ export default function Junk({ onRecovered }: { onRecovered: (bytes: number) => 
                   disabled={cleaning != null}
                   onClick={() => setConfirming(g.id)}
                 >
-                  {cleaning === g.id ? "Cleaning…" : `Clean safe items (${formatBytes(safeTotal)})`}
+                  {cleaning === g.id
+                    ? t("junk.cleaning")
+                    : t("junk.clean_safe_items", { size: formatBytes(safeTotal) })}
                 </button>
               )}
             </div>
@@ -265,22 +288,24 @@ export default function Junk({ onRecovered }: { onRecovered: (bytes: number) => 
             <div className="browser-items">
               {g.items.map((i) => (
                 <div key={i.path} className="junk-item">
-                  <span className="child-name" title={i.path}>{i.label}</span>
+                  <span className="child-name" title={i.path}>{translateBackendText(i.label)}</span>
                   <span className="junk-badges">
                     <span className={`badge ${i.safe ? "safety-safe" : "safety-caution"}`}>
-                      {i.safe ? "Safe" : "Review"}
+                      {i.safe ? t("junk.safe") : t("junk.review")}
                     </span>
                     {i.stale_days != null && i.stale_days > 30 && (
-                      <span className="badge stale">{Math.round(i.stale_days / 30)} mo old</span>
+                      <span className="badge stale">
+                        {t("junk.months_old", { count: Math.round(i.stale_days / 30) })}
+                      </span>
                     )}
                     {i.needs_admin && (
-                      <span className="badge stale" title="Windows asks for administrator permission when you clean this">
-                        Admin
+                      <span className="badge stale" title={t("junk.admin_title")}>
+                        {t("junk.admin_badge")}
                       </span>
                     )}
                     {i.read_error && (
                       <span className="badge safety-risky" title={i.read_error}>
-                        Partly unreadable
+                        {t("junk.partly_unreadable")}
                       </span>
                     )}
                   </span>
@@ -289,7 +314,7 @@ export default function Junk({ onRecovered }: { onRecovered: (bytes: number) => 
                     className="btn-ghost sm"
                     onClick={() => invoke("reveal_path", { path: i.path }).catch((e) => setError(String(e)))}
                   >
-                    Show
+                    {t("junk.show")}
                   </button>
                   {g.cleanable && (
                     <button
@@ -297,7 +322,7 @@ export default function Junk({ onRecovered }: { onRecovered: (bytes: number) => 
                       disabled={cleaning != null}
                       onClick={() => setConfirming(i.path)}
                     >
-                      {cleaning === i.path ? "Cleaning…" : "Clean"}
+                      {cleaning === i.path ? t("junk.cleaning") : t("junk.clean")}
                     </button>
                   )}
                 </div>

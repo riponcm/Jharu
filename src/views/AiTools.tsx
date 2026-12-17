@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { formatBytes, isWindows } from "../format";
+import { Trans, useTranslation } from "react-i18next";
+import { formatBytes, formatNumber } from "../format";
+import { PLATFORM_CONTEXT, translateBackendText } from "../i18n";
 import type { Reason, Safety } from "../types";
 import "../styles/ai-tools.css";
 
@@ -79,38 +81,7 @@ interface Progress {
 
 type Filter = "all" | "clearable" | "history";
 
-const BIN = isWindows ? "Recycle Bin" : "Trash";
 const COLLAPSED_ROWS = 8;
-
-const SAFETY_LABEL: Record<Safety, string> = {
-  safe: "Safe to clear",
-  caution: "Check first",
-  risky: "Review first",
-};
-
-const CLASS_LABEL: Record<Class, string> = {
-  cache: "Cache",
-  logs: "Logs",
-  download: "Re-downloads",
-  history: "Chat history",
-  state: "Saved state",
-  extensions: "Extensions",
-  scratch: "Agent output",
-  workspace: "Project storage",
-  link: "Worktrees",
-};
-
-function ageLabel(days: number | null): string {
-  if (days == null) return "unknown";
-  if (days < 1) return "today";
-  if (days < 30) return `${days}d ago`;
-  if (days < 365) return `${Math.round(days / 30)} mo ago`;
-  return `${(days / 365).toFixed(1)} yr ago`;
-}
-
-function plural(n: number, one: string, many: string): string {
-  return `${n} ${n === 1 ? one : many}`;
-}
 
 export default function AiTools({
   onRecovered,
@@ -119,6 +90,7 @@ export default function AiTools({
   onRecovered: (bytes: number) => void;
   onOpen?: (view: string) => void;
 }) {
+  const { t, i18n } = useTranslation();
   const [report, setReport] = useState<AiReport | null>(null);
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -133,6 +105,18 @@ export default function AiTools({
   const [cancelling, setCancelling] = useState(false);
   const [outcome, setOutcome] = useState<AiRemoveOutcome | null>(null);
   const activeToken = useRef<string | null>(null);
+
+  const ageLabel = (days: number | null): string => {
+    if (days == null) return t("ai_tools.age.unknown");
+    if (days < 1) return t("ai_tools.age.today");
+    if (days < 30) return t("ai_tools.age.days_ago", { count: days });
+    if (days < 365) return t("ai_tools.age.months_ago", { count: Math.round(days / 30) });
+    const years = new Intl.NumberFormat(i18n.resolvedLanguage || i18n.language || "en", {
+      minimumFractionDigits: 1,
+      maximumFractionDigits: 1,
+    }).format(days / 365);
+    return t("ai_tools.age.years_ago", { years });
+  };
 
   const items = useMemo(() => report?.tools.flatMap((t) => t.items) ?? [], [report]);
 
@@ -255,19 +239,16 @@ export default function AiTools({
         <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={() => setConfirming(false)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <h3 className="modal-title">
-              Move {plural(chosen.length, "item", "items")} to the {BIN}?
+              {t("ai_tools.modal.title", { count: chosen.length, context: PLATFORM_CONTEXT })}
             </h3>
-            <p className="modal-body">
-              Caches, logs and downloads are rebuilt by their tool the next time it runs. Every item is
-              checked again just before it moves, and anything a running tool may be using stays where
-              it is.
-            </p>
+            <p className="modal-body">{t("ai_tools.modal.body")}</p>
             {chosenHistory.length > 0 && (
               <>
                 <p className="modal-warn">
-                  {plural(chosenHistory.length, "of these holds", "of these hold")} your conversation
-                  history, saved state or extensions. Jharu cannot re-create them, and nothing else keeps
-                  a copy. They stay in the {BIN} until you empty it.
+                  {t("ai_tools.modal.history_warn", {
+                    count: chosenHistory.length,
+                    context: PLATFORM_CONTEXT,
+                  })}
                 </p>
                 <label className="ai-ack">
                   <input
@@ -275,7 +256,7 @@ export default function AiTools({
                     checked={understood}
                     onChange={(e) => setUnderstood(e.target.checked)}
                   />
-                  <span>I understand this history cannot be re-created.</span>
+                  <span>{t("ai_tools.modal.ack")}</span>
                 </label>
               </>
             )}
@@ -284,30 +265,34 @@ export default function AiTools({
                 <li key={i.id}>
                   <span>
                     {i.label}
-                    {aged(i) && cutoffs[i.id] ? `, older than ${cutoffs[i.id]} days` : ""}
+                    {aged(i) && cutoffs[i.id]
+                      ? t("ai_tools.modal.older_than_suffix", { days: cutoffs[i.id] })
+                      : ""}
                   </span>
                   <span>{formatBytes(bytesOf(i))}</span>
                 </li>
               ))}
-              {chosen.length > 8 && <li>and {chosen.length - 8} more</li>}
+              {chosen.length > 8 && (
+                <li>{t("ai_tools.modal.more", { count: chosen.length - 8 })}</li>
+              )}
             </ul>
             <div className="modal-total">
-              <span>Space reclaimed</span>
+              <span>{t("ai_tools.modal.space_reclaimed")}</span>
               <strong>{formatBytes(chosenBytes)}</strong>
             </div>
             <p className="modal-foot">
-              Everything moves to the {BIN}, so you can put it back until you empty it.
+              {t("ai_tools.modal.foot", { context: PLATFORM_CONTEXT })}
             </p>
             <div className="modal-actions">
               <button className="btn" onClick={() => setConfirming(false)}>
-                No, keep it
+                {t("ai_tools.modal.cancel")}
               </button>
               <button
                 className="btn-danger"
                 onClick={removeSelected}
                 disabled={chosenHistory.length > 0 && !understood}
               >
-                Yes, move to {BIN}
+                {t("ai_tools.modal.confirm_btn", { context: PLATFORM_CONTEXT })}
               </button>
             </div>
           </div>
@@ -316,21 +301,20 @@ export default function AiTools({
 
       <div className="view-head">
         <div>
-          <h2 className="view-title">AI tools</h2>
-          <p className="view-sub">
-            What Claude Code, Codex, Cursor, Windsurf, Copilot, Continue and Aider leave behind — caches
-            to clear, history to keep or trim
-          </p>
+          <h2 className="view-title">{t("ai_tools.title")}</h2>
+          <p className="view-sub">{t("ai_tools.sub")}</p>
         </div>
         <button className="btn" onClick={scan} disabled={scanning || busy}>
-          {scanning ? "Scanning…" : "Rescan"}
+          {scanning ? t("ai_tools.scanning") : t("ai_tools.rescan")}
         </button>
       </div>
 
       {error && (
         <div className="banner-error">
           <span>{error}</span>
-          <button className="btn-ghost" onClick={() => setError(null)}>Dismiss</button>
+          <button className="btn-ghost" onClick={() => setError(null)}>
+            {t("ai_tools.dismiss")}
+          </button>
         </div>
       )}
 
@@ -338,12 +322,20 @@ export default function AiTools({
         <div className="banner-info ai-progress">
           <div className="meter-head">
             <span>
-              Moving to the {BIN}
+              {t("ai_tools.moving_to_bin", { context: PLATFORM_CONTEXT })}
               {progress.current && ` · ${progress.current}`}
-              {progress.step_total > 0 && ` (${progress.step_done} of ${progress.step_total} entries)`}
+              {progress.step_total > 0 &&
+                ` (${t("ai_tools.progress_entries", {
+                  count: progress.step_total,
+                  done: formatNumber(progress.step_done),
+                  total: formatNumber(progress.step_total),
+                })})`}
             </span>
             <span className="meter-value">
-              {Math.min(progress.done, progress.total)} of {progress.total}
+              {t("ai_tools.progress_of", {
+                done: formatNumber(Math.min(progress.done, progress.total)),
+                total: formatNumber(progress.total),
+              })}
             </span>
           </div>
           <div className="meter-track">
@@ -357,11 +349,10 @@ export default function AiTools({
           </div>
           <div className="ai-progress-actions">
             <p className="model-meta">
-              Large folders can take a while on {isWindows ? "Windows" : "this disk"}. You can keep
-              using Jharu in the meantime.
+              {t("ai_tools.progress_hint", { context: PLATFORM_CONTEXT })}
             </p>
             <button className="btn" onClick={cancel} disabled={cancelling}>
-              {cancelling ? "Stopping after this batch…" : "Cancel"}
+              {cancelling ? t("ai_tools.stopping") : t("ai_tools.cancel")}
             </button>
           </div>
         </div>
@@ -371,17 +362,22 @@ export default function AiTools({
         <div className="banner-info">
           {outcome.moved > 0 && (
             <>
-              Moved {plural(outcome.moved, "entry", "entries")} to the {BIN} (
-              {formatBytes(outcome.freed_bytes)}).{" "}
+              {t("ai_tools.outcome_moved", {
+                count: outcome.moved,
+                size: formatBytes(outcome.freed_bytes),
+                context: PLATFORM_CONTEXT,
+              })}{" "}
             </>
           )}
-          {outcome.cancelled && <>Stopped early, as you asked; the rest was not touched. </>}
+          {outcome.cancelled && <>{t("ai_tools.outcome_cancelled")} </>}
           {outcome.already_gone.length > 0 && (
-            <>{plural(outcome.already_gone.length, "location was", "locations were")} already empty. </>
+            <>
+              {t("ai_tools.outcome_already_empty", { count: outcome.already_gone.length })}{" "}
+            </>
           )}
           {outcome.skipped.length > 0 && (
             <>
-              Left in place ({outcome.skipped.length}):
+              {t("ai_tools.outcome_left_in_place", { count: outcome.skipped.length })}
               <ul className="ai-skipped">
                 {outcome.skipped.map((s) => (
                   <li key={s}>{s}</li>
@@ -392,14 +388,14 @@ export default function AiTools({
           {outcome.moved === 0 &&
             outcome.skipped.length === 0 &&
             !outcome.cancelled &&
-            "Nothing needed moving."}
+            t("ai_tools.outcome_nothing")}
         </div>
       )}
 
       {scanning && !report && (
         <div className="empty-state">
           <div className="spinner" />
-          <p>Looking through each tool's folders and measuring what they hold…</p>
+          <p>{t("ai_tools.scanning_empty")}</p>
         </div>
       )}
 
@@ -407,25 +403,21 @@ export default function AiTools({
         <>
           <section className="metrics">
             <div className="metric">
-              <span className="metric-label">Found</span>
+              <span className="metric-label">{t("ai_tools.metrics.found")}</span>
               <span className="metric-value">{formatBytes(report.total_bytes)}</span>
             </div>
             <div className="metric accent">
-              <span className="metric-label">Safe to clear now</span>
+              <span className="metric-label">{t("ai_tools.metrics.safe_now")}</span>
               <span className="metric-value">{formatBytes(report.safe_bytes)}</span>
             </div>
             <div className="metric">
-              <span className="metric-label">History and settings</span>
+              <span className="metric-label">{t("ai_tools.metrics.history_settings")}</span>
               <span className="metric-value">{formatBytes(report.history_bytes)}</span>
             </div>
           </section>
 
           <div className="banner-info">
-            AI coding tools keep two kinds of data side by side. <strong>Caches and logs</strong> are
-            rebuilt by the tool and are safe to clear once it is closed.{" "}
-            <strong>Conversation history, memory, settings and extensions</strong> cannot be re-created,
-            so they are listed with their size and age but never selected for you. Old sessions can be
-            trimmed by age; today's are never touched.
+            <Trans i18nKey="ai_tools.info_banner" components={{ strong: <strong /> }} />
           </div>
 
           <div className="filter-row">
@@ -434,27 +426,27 @@ export default function AiTools({
                 className={`filter-tab ${filter === "all" ? "is-active" : ""}`}
                 onClick={() => setFilter("all")}
               >
-                All ({items.length})
+                {t("ai_tools.filter_all", { count: items.length })}
               </button>
               <button
                 className={`filter-tab ${filter === "clearable" ? "is-active" : ""}`}
                 onClick={() => setFilter("clearable")}
               >
-                Caches and downloads ({clearableCount})
+                {t("ai_tools.filter_clearable", { count: clearableCount })}
               </button>
               <button
                 className={`filter-tab ${filter === "history" ? "is-active" : ""}`}
                 onClick={() => setFilter("history")}
               >
-                History and settings ({historyCount})
+                {t("ai_tools.filter_history", { count: historyCount })}
               </button>
             </div>
             <div className="confirm">
               <button className="btn-ghost" onClick={selectSafe} disabled={busy}>
-                Select all safe
+                {t("ai_tools.select_all_safe")}
               </button>
               <button className="btn-ghost" onClick={clearSelection} disabled={busy || chosen.length === 0}>
-                Clear selection
+                {t("ai_tools.clear_selection")}
               </button>
               {chosen.length > 0 && (
                 <button
@@ -465,7 +457,10 @@ export default function AiTools({
                     setConfirming(true);
                   }}
                 >
-                  Remove {chosen.length} selected ({formatBytes(chosenBytes)})
+                  {t("ai_tools.remove_selected", {
+                    count: chosen.length,
+                    size: formatBytes(chosenBytes),
+                  })}
                 </button>
               )}
             </div>
@@ -473,7 +468,7 @@ export default function AiTools({
 
           {report.tools.length === 0 && (
             <div className="empty-state">
-              <p>No AI coding tool data found on this computer.</p>
+              <p>{t("ai_tools.empty")}</p>
             </div>
           )}
 
@@ -486,21 +481,20 @@ export default function AiTools({
               <section key={tool.id}>
                 <div className="ai-tool-head">
                   <h2 className="section-title">
-                    {tool.name} <span className="count">{tool.items.length}</span>
+                    {tool.name} <span className="count">{formatNumber(tool.items.length)}</span>
                   </h2>
                   <span className="ai-tool-size">{formatBytes(tool.total_bytes)}</span>
                   {tool.running.length > 0 && (
-                    <span className="ai-running" title="Caches are held back while the tool runs">
-                      running now
+                    <span className="ai-running" title={t("ai_tools.running_tooltip")}>
+                      {t("ai_tools.running_now")}
                     </span>
                   )}
                 </div>
                 {tool.worktrees_link && onOpen && (
                   <p className="view-sub ai-tool-note">
-                    Spare git checkouts this tool makes are handled by the Git worktrees tab, which asks
-                    git whether each one is merged.
+                    {t("ai_tools.worktrees_note")}
                     <button className="btn-ghost sm" onClick={() => onOpen("worktrees")}>
-                      Open Git worktrees
+                      {t("ai_tools.open_worktrees")}
                     </button>
                   </p>
                 )}
@@ -513,19 +507,25 @@ export default function AiTools({
                             value={cutoffs[i.id] ?? ""}
                             disabled={busy}
                             onChange={(e) => pickAge(i, e.target.value)}
-                            aria-label={`Move ${i.label} older than`}
+                            aria-label={t("ai_tools.move_older_aria", { label: i.label })}
                           >
-                            <option value="">Keep all</option>
+                            <option value="">{t("ai_tools.keep_all")}</option>
                             {i.ages.map((b) => (
                               <option key={b.days} value={b.days} disabled={b.files === 0}>
-                                Older than {b.days} days ({formatBytes(b.bytes)})
+                                {t("ai_tools.older_than_option", {
+                                  days: b.days,
+                                  size: formatBytes(b.bytes),
+                                })}
                               </option>
                             ))}
                           </select>
                           <span>
                             {cutoffs[i.id]
-                              ? `${plural(bucket(i)?.files ?? 0, "file", "files")} selected`
-                              : "Choose an age to select"}
+                              ? t("ai_tools.files_selected", {
+                                  count: bucket(i)?.files ?? 0,
+                                  formatted: formatNumber(bucket(i)?.files ?? 0),
+                                })
+                              : t("ai_tools.choose_age")}
                           </span>
                         </div>
                       ) : (
@@ -536,9 +536,9 @@ export default function AiTools({
                           onChange={() => toggle(i)}
                           title={
                             !i.removable
-                              ? "Jharu only lists this one"
+                              ? t("ai_tools.listed_only_tooltip")
                               : i.tool_running
-                                ? "The tool is running; close it first"
+                                ? t("ai_tools.tool_running_tooltip")
                                 : undefined
                           }
                         />
@@ -546,14 +546,27 @@ export default function AiTools({
                       <div className="model-main">
                         <div className="finding-title">
                           <span className="finding-name">{i.label}</span>
-                          <span className={`badge safety-${i.safety}`}>{SAFETY_LABEL[i.safety]}</span>
-                          <span className="badge cat-dev_cache">{CLASS_LABEL[i.class]}</span>
-                          {!i.removable && i.class !== "link" && <span className="badge safety-caution">Listed only</span>}
+                          <span className={`badge safety-${i.safety}`}>
+                            {t(`ai_tools.safety.${i.safety}`)}
+                          </span>
+                          <span className="badge cat-dev_cache">
+                            {t(`ai_tools.classes.${i.class}`)}
+                          </span>
+                          {!i.removable && i.class !== "link" && (
+                            <span className="badge safety-caution">
+                              {t("ai_tools.listed_only_badge")}
+                            </span>
+                          )}
                         </div>
                         <span className="model-meta">
-                          {plural(i.file_count, "file", "files")}
-                          {i.modified_days != null && ` · last changed ${ageLabel(i.modified_days)}`}
-                          {i.paths.length > 1 && ` · ${i.paths.length} folders`}
+                          {t("ai_tools.files", {
+                            count: i.file_count,
+                            formatted: formatNumber(i.file_count),
+                          })}
+                          {i.modified_days != null &&
+                            ` · ${t("ai_tools.last_changed", { age: ageLabel(i.modified_days) })}`}
+                          {i.paths.length > 1 &&
+                            ` · ${t("ai_tools.folders_count", { count: i.paths.length })}`}
                         </span>
                         <code className="finding-path">{i.path}</code>
                         <p className="ai-explain">{i.explanation}</p>
@@ -563,7 +576,7 @@ export default function AiTools({
                               <span className="reason-mark" aria-hidden>
                                 {r.level === "ok" ? "✓" : r.level === "warn" ? "!" : "✕"}
                               </span>
-                              {r.text}
+                              {translateBackendText(r.text)}
                             </li>
                           ))}
                         </ul>
@@ -576,7 +589,7 @@ export default function AiTools({
                                 onOpen(i.link as string);
                               }}
                             >
-                              Open Git worktrees
+                              {t("ai_tools.open_worktrees")}
                             </button>
                           </div>
                         )}
@@ -591,7 +604,7 @@ export default function AiTools({
                           invoke("reveal_path", { path: i.path }).catch((err) => setError(String(err)));
                         }}
                       >
-                        Show
+                        {t("ai_tools.show")}
                       </button>
                     </label>
                   ))}
@@ -607,7 +620,9 @@ export default function AiTools({
                         })
                       }
                     >
-                      {open ? "Show fewer" : `Show ${shown.length - COLLAPSED_ROWS} more`}
+                      {open
+                        ? t("ai_tools.show_fewer")
+                        : t("ai_tools.show_more", { count: shown.length - COLLAPSED_ROWS })}
                     </button>
                   )}
                 </div>
@@ -615,13 +630,7 @@ export default function AiTools({
             );
           })}
 
-          <p className="footnote">
-            Only locations Jharu knows are listed; anything it does not recognise is left out rather than
-            guessed at. Editor storage for projects that still exist, and Aider's files inside your
-            projects, are listed but never removed here. Claude's desktop app keeps its sign-in and
-            settings in the same data folder as its caches: Jharu clears only the cache and log folders
-            inside it, like the app's own Clear Cache.
-          </p>
+          <p className="footnote">{t("ai_tools.footnote")}</p>
         </>
       )}
     </>

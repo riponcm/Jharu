@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { formatBytes, isWindows } from "../format";
+import type { TFunction } from "i18next";
+import { useTranslation } from "react-i18next";
+import { formatBytes, formatNumber } from "../format";
+import { PLATFORM_CONTEXT, translateBackendText } from "../i18n";
 import { squarify } from "../components/squarify";
 import "../styles/overview.css";
 
 const REPO_URL = "https://github.com/riponcm/Jharu";
-const BIN = isWindows ? "Recycle Bin" : "Trash";
 /// From this much saved, the GitHub card leads with the number.
 const STAR_AFTER = 1024 ** 3;
 
@@ -64,19 +66,19 @@ interface Live {
 
 const pct = (part: number, whole: number) => (whole > 0 ? Math.round((part / whole) * 100) : 0);
 
-function when(days: number | null): string {
-  if (days === null) return "no forecast yet";
-  if (days < 1) return "full today";
-  if (days < 14) return `full in ~${days} d`;
-  if (days < 60) return `full in ~${Math.round(days / 7)} wk`;
-  return `full in ~${Math.round(days / 30)} mo`;
+function when(days: number | null, t: TFunction): string {
+  if (days === null) return t("overview.when.no_forecast");
+  if (days < 1) return t("overview.when.full_today");
+  if (days < 14) return t("overview.when.full_days", { count: days });
+  if (days < 60) return t("overview.when.full_weeks", { count: Math.round(days / 7) });
+  return t("overview.when.full_months", { count: Math.round(days / 30) });
 }
 
-function ago(ts: number): string {
+function ago(ts: number, t: TFunction): string {
   const s = Date.now() / 1000 - ts;
-  if (s < 3600) return `${Math.max(1, Math.round(s / 60))} min ago`;
-  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
-  return `${Math.round(s / 86400)} d ago`;
+  if (s < 3600) return t("overview.ago.min", { count: Math.max(1, Math.round(s / 60)) });
+  if (s < 86400) return t("overview.ago.hours", { count: Math.round(s / 3600) });
+  return t("overview.ago.days", { count: Math.round(s / 86400) });
 }
 
 function Spark({ values, tone }: { values: number[]; tone: string }) {
@@ -150,6 +152,7 @@ function useCountUp(to: number, ms = 1200): number {
 }
 
 function StarCard({ saved, onDone }: { saved: number; onDone: () => void }) {
+  const { t } = useTranslation();
   const shown = useCountUp(saved);
   const [copied, setCopied] = useState(false);
   const star = () => {
@@ -159,13 +162,14 @@ function StarCard({ saved, onDone }: { saved: number; onDone: () => void }) {
   const proud = saved >= STAR_AFTER;
   const share = () => {
     const text = proud
-      ? `Jharu freed ${formatBytes(saved)} on my computer, with a safety rating for everything it removes. Free and open source: ${REPO_URL}`
-      : `Jharu shows what is filling your disk and rates everything it can remove as safe or not. Free and open source: ${REPO_URL}`;
+      ? t("overview.star.share_proud", { saved: formatBytes(saved), url: REPO_URL })
+      : t("overview.star.share_default", { url: REPO_URL });
     navigator.clipboard
       .writeText(text)
       .then(() => setCopied(true))
       .catch(() => invoke("open_url", { url: REPO_URL }).catch(() => {}));
   };
+  const headlineParts = t("overview.star.saved_headline", { amount: "\0" }).split("\0");
   return (
     <div className="ov-star">
       <svg className="ov-star-icon" width="34" height="34" viewBox="0 0 24 24" aria-hidden>
@@ -175,36 +179,38 @@ function StarCard({ saved, onDone }: { saved: number; onDone: () => void }) {
         <strong>
           {proud ? (
             <>
-              Jharu has saved you <span className="ov-mono">{formatBytes(shown)}</span>
+              {headlineParts[0]}
+              <span className="ov-mono">{formatBytes(shown)}</span>
+              {headlineParts[1]}
             </>
           ) : (
-            "Enjoying Jharu?"
+            t("overview.star.enjoying")
           )}
         </strong>
         <span>
           {copied
-            ? "Copied a short note with the link. Paste it wherever you like."
+            ? t("overview.star.copied")
             : proud
-              ? "If it helped, a star on GitHub helps other developers find it. Jharu is free and open source."
-              : "A star on GitHub helps other developers find it. Jharu is free and open source."}
+              ? t("overview.star.body_proud")
+              : t("overview.star.body_default")}
         </span>
       </div>
-      <button className="ov-star-btn" onClick={star} title="Open Jharu on GitHub">
+      <button className="ov-star-btn" onClick={star} title={t("overview.star.open_github")}>
         <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden className="is-filled">
           <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z" />
         </svg>
-        Star
+        {t("overview.star.star_btn")}
       </button>
-      <button className="ov-star-btn" onClick={share} title="Copy a short note with the link">
+      <button className="ov-star-btn" onClick={share} title={t("overview.star.copy_note_title")}>
         <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden>
           <circle cx="4" cy="8" r="2" />
           <circle cx="12" cy="3.5" r="2" />
           <circle cx="12" cy="12.5" r="2" />
           <path d="M5.8 7l4.4-2.5M5.8 9l4.4 2.5" />
         </svg>
-        Share
+        {t("overview.star.share_btn")}
       </button>
-      <button className="ov-x" onClick={onDone} aria-label="Hide this card for good" title="Hide this card for good">
+      <button className="ov-x" onClick={onDone} aria-label={t("overview.star.hide")} title={t("overview.star.hide")}>
         <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden>
           <path d="M3.5 3.5l7 7M10.5 3.5l-7 7" />
         </svg>
@@ -214,19 +220,33 @@ function StarCard({ saved, onDone }: { saved: number; onDone: () => void }) {
 }
 
 function SystemMapCard({ map, onNavigate }: { map: Quick["system_map"]; onNavigate: (v: string) => void }) {
+  const { t } = useTranslation();
   const boxes = useMemo(() => {
     if (!map) return [];
-    const items = [...map.folders.map((f) => ({ value: f.bytes, item: f })), { value: map.other, item: { name: "Everything else", path: "", bytes: map.other } }];
+    const items = [
+      ...map.folders.map((f) => ({ value: f.bytes, item: f })),
+      { value: map.other, item: { name: t("overview.system_map.everything_else"), path: "", bytes: map.other } },
+    ];
     return squarify(items, { x: 0, y: 0, w: 100, h: 100 });
-  }, [map]);
+  }, [map, t]);
   return (
     <div className="ov-card">
       <div className="ov-card-head">
-        <span className="ov-k">Where {map?.root ?? "the system drive"} goes</span>
-        {map && <span className="ov-k">Deep clean, {ago(map.ts)}</span>}
+        <span className="ov-k">
+          {map
+            ? t("overview.system_map.where_root", { root: map.root })
+            : t("overview.system_map.where_default")}
+        </span>
+        {map && <span className="ov-k">{t("overview.system_map.from_deep", { ago: ago(map.ts, t) })}</span>}
       </div>
       {map ? (
-        <div className="ov-map" onClick={() => onNavigate("deep")} role="button" tabIndex={0} title="Open Deep clean">
+        <div
+          className="ov-map"
+          onClick={() => onNavigate("deep")}
+          role="button"
+          tabIndex={0}
+          title={t("overview.system_map.open_deep")}
+        >
           {boxes.map((b, i) => (
             <div
               key={b.item.name}
@@ -246,8 +266,8 @@ function SystemMapCard({ map, onNavigate }: { map: Quick["system_map"]; onNaviga
         </div>
       ) : (
         <div className="ov-empty">
-          <span>Run Deep clean on {isWindows ? "C:" : "/"} once and this map fills in.</span>
-          <button onClick={() => onNavigate("deep")}>Open Deep clean</button>
+          <span>{t("overview.system_map.empty", { context: PLATFORM_CONTEXT })}</span>
+          <button onClick={() => onNavigate("deep")}>{t("overview.system_map.open_deep")}</button>
         </div>
       )}
     </div>
@@ -255,6 +275,7 @@ function SystemMapCard({ map, onNavigate }: { map: Quick["system_map"]; onNaviga
 }
 
 export default function Overview({ onNavigate }: { onNavigate: (view: string) => void }) {
+  const { t } = useTranslation();
   const [quick, setQuick] = useState<Quick | null>(null);
   const [sources, setSources] = useState<Source[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -287,6 +308,20 @@ export default function Overview({ onNavigate }: { onNavigate: (view: string) =>
     invoke("overview_star_done").catch(() => {});
   };
 
+  const sourceLabel = (s: Source) => {
+    switch (s.id) {
+      case "dev":
+      case "models":
+      case "appdata":
+      case "hibernation":
+        return t(`overview.sources.${s.id}`);
+      case "bin":
+        return t("overview.sources.bin", { context: PLATFORM_CONTEXT });
+      default:
+        return s.label;
+    }
+  };
+
   const sys = quick?.drives.find((d) => d.system) ?? quick?.drives[0] ?? null;
   const fixed = quick?.drives.filter((d) => !d.removable) ?? [];
   const firstFull = [...fixed].filter((d) => d.days_until_full !== null).sort((a, b) => a.days_until_full! - b.days_until_full!)[0];
@@ -300,8 +335,8 @@ export default function Overview({ onNavigate }: { onNavigate: (view: string) =>
     <>
       <div className="view-head">
         <div>
-          <h2 className="view-title">Overview</h2>
-          <p className="view-sub">Your drives, what Jharu has saved, and where space can come from</p>
+          <h2 className="view-title">{t("overview.title")}</h2>
+          <p className="view-sub">{t("overview.sub")}</p>
         </div>
       </div>
 
@@ -313,29 +348,52 @@ export default function Overview({ onNavigate }: { onNavigate: (view: string) =>
 
       <div className="ov-tiles">
         <div className="ov-card ov-rise">
-          <span className="ov-k">Free on {sys?.mount ?? "system drive"}</span>
+          <span className="ov-k">
+            {sys
+              ? t("overview.tiles.free_on_mount", { mount: sys.mount })
+              : t("overview.tiles.free_on_system")}
+          </span>
           <span className="ov-big ov-mono">{sys ? formatBytes(sys.free) : "…"}</span>
-          {sys && sys.trend.length >= 2 ? <Spark values={sys.trend} tone="caution" /> : <span className="ov-k">{sys ? `${pct(sys.used, sys.total)}% used` : ""}</span>}
+          {sys && sys.trend.length >= 2 ? (
+            <Spark values={sys.trend} tone="caution" />
+          ) : (
+            <span className="ov-k">
+              {sys ? t("overview.tiles.pct_used", { pct: pct(sys.used, sys.total) }) : ""}
+            </span>
+          )}
         </div>
         <div className="ov-card ov-rise">
-          <span className="ov-k">Saved by Jharu</span>
+          <span className="ov-k">{t("overview.tiles.saved_by_jharu")}</span>
           <span className="ov-big ov-mono">{quick ? formatBytes(quick.saved_total) : "…"}</span>
-          {quick && (quick.saved_total > 0 ? <WeekBars values={quick.saved_weeks} /> : <span className="ov-k">Counts everything Jharu moves to the {BIN}</span>)}
+          {quick &&
+            (quick.saved_total > 0 ? (
+              <WeekBars values={quick.saved_weeks} />
+            ) : (
+              <span className="ov-k">
+                {t("overview.tiles.counts_trash", { context: PLATFORM_CONTEXT })}
+              </span>
+            ))}
         </div>
         <div className="ov-card ov-rise">
-          <span className="ov-k">Safe to clean now</span>
+          <span className="ov-k">{t("overview.tiles.safe_now")}</span>
           <span className="ov-big ov-mono t-safe-text">{sources ? formatBytes(safeNow) : "…"}</span>
-          <span className="ov-k">{sources ? (safeNow > 0 ? `in ${safeItems} ${safeItems === 1 ? "place" : "places"}, comes back by itself` : "nothing right now") : "checking your caches…"}</span>
+          <span className="ov-k">
+            {sources
+              ? safeNow > 0
+                ? t("overview.tiles.safe_places", { count: safeItems })
+                : t("overview.tiles.nothing_now")
+              : t("overview.tiles.checking_caches")}
+          </span>
         </div>
         <div className="ov-card ov-rise">
-          <span className="ov-k">Live load</span>
+          <span className="ov-k">{t("overview.tiles.live_load")}</span>
           <span className="ov-live ov-mono">
             <span>
-              <span className="ov-k">CPU </span>
+              <span className="ov-k">{t("overview.tiles.cpu")} </span>
               {now ? Math.round(now.cpu) : "…"}%
             </span>
             <span>
-              <span className="ov-k">RAM </span>
+              <span className="ov-k">{t("overview.tiles.ram")} </span>
               {now ? pct(now.memory_used, now.memory_total) : "…"}%
             </span>
           </span>
@@ -346,38 +404,49 @@ export default function Overview({ onNavigate }: { onNavigate: (view: string) =>
       <div className="ov-row">
         <div className="ov-card">
           <div className="ov-card-head">
-            <span className="ov-k">Drives, and when each fills up</span>
-            {fullest && <span className="ov-k">Fills first: {fullest.mount}</span>}
+            <span className="ov-k">{t("overview.drives.title")}</span>
+            {fullest && (
+              <span className="ov-k">{t("overview.drives.fills_first", { mount: fullest.mount })}</span>
+            )}
           </div>
           <div className="ov-drives">
             {fixed.map((d) => (
-              <div key={d.mount} className="ov-drive" title={d.forecast}>
+              <div key={d.mount} className="ov-drive" title={translateBackendText(d.forecast)}>
                 <Ring value={pct(d.used, d.total)} tone={driveTone(d)} label={`${pct(d.used, d.total)}%`} />
                 <strong>{d.mount}</strong>
-                <span className="ov-k">{formatBytes(d.free)} free</span>
-                <span className="ov-k">{when(d.days_until_full)}</span>
+                <span className="ov-k">{t("overview.drives.free_amount", { free: formatBytes(d.free) })}</span>
+                <span className="ov-k">{when(d.days_until_full, t)}</span>
               </div>
             ))}
-            {!quick && <span className="ov-k">Reading your drives…</span>}
+            {!quick && <span className="ov-k">{t("overview.drives.reading")}</span>}
           </div>
         </div>
 
         <div className="ov-card">
           <div className="ov-card-head">
-            <span className="ov-k">Cleanable, by how safe</span>
+            <span className="ov-k">{t("overview.cleanable.title")}</span>
           </div>
           {!sources && (
             <span className="ov-k">
-              <span className="spinner sm inline" /> Checking caches, the {BIN} and system files…
+              <span className="spinner sm inline" />{" "}
+              {t("overview.cleanable.checking", { context: PLATFORM_CONTEXT })}
             </span>
           )}
-          {sources && sources.length === 0 && <span className="ov-k">Nothing found to clean in the usual places.</span>}
+          {sources && sources.length === 0 && (
+            <span className="ov-k">{t("overview.cleanable.empty")}</span>
+          )}
           <div className="ov-sources">
             {(sources ?? []).map((s) => {
               const total = s.safe + s.caution + s.risky;
+              const label = sourceLabel(s);
               return (
-                <button key={s.id} className="ov-source" onClick={() => onNavigate(s.tab)} title={`Open ${s.label}`}>
-                  <span className="ov-source-name">{s.label}</span>
+                <button
+                  key={s.id}
+                  className="ov-source"
+                  onClick={() => onNavigate(s.tab)}
+                  title={t("overview.cleanable.open_source", { label })}
+                >
+                  <span className="ov-source-name">{label}</span>
                   <span className="ov-stack" style={{ width: `${Math.max(6, (total / maxSource) * 100)}%` }}>
                     <i className="s-safe" style={{ flex: s.safe }} />
                     <i className="s-caution" style={{ flex: s.caution }} />
@@ -390,9 +459,9 @@ export default function Overview({ onNavigate }: { onNavigate: (view: string) =>
           </div>
           {sources && sources.length > 0 && (
             <div className="ov-legend">
-              <span><i className="s-safe" /> safe</span>
-              <span><i className="s-caution" /> with care</span>
-              <span><i className="s-risky" /> review first</span>
+              <span><i className="s-safe" /> {t("overview.cleanable.legend_safe")}</span>
+              <span><i className="s-caution" /> {t("overview.cleanable.legend_caution")}</span>
+              <span><i className="s-risky" /> {t("overview.cleanable.legend_risky")}</span>
             </div>
           )}
         </div>
@@ -402,33 +471,48 @@ export default function Overview({ onNavigate }: { onNavigate: (view: string) =>
         <SystemMapCard map={quick?.system_map ?? null} onNavigate={onNavigate} />
         <div className="ov-card">
           <div className="ov-card-head">
-            <span className="ov-k">Recently cleaned</span>
+            <span className="ov-k">{t("overview.recent.title")}</span>
             <button className="btn-ghost sm" onClick={() => onNavigate("bin")}>
-              Restore from the {BIN}
+              {t("overview.recent.restore", { context: PLATFORM_CONTEXT })}
             </button>
           </div>
-          {quick && quick.recent.length === 0 && <span className="ov-k">Nothing yet. What Jharu moves to the {BIN} is listed here.</span>}
+          {quick && quick.recent.length === 0 && (
+            <span className="ov-k">{t("overview.recent.empty", { context: PLATFORM_CONTEXT })}</span>
+          )}
           <ul className="ov-recent">
-            {(quick?.recent ?? []).map((b) => (
-              <li key={`${b.time}:${b.label}`}>
-                <span className="ov-recent-name">
-                  {b.label}
-                  <span className="ov-k"> · {b.source} · {ago(b.time)}</span>
-                </span>
-                <span className="ov-mono">{formatBytes(b.bytes)}</span>
-              </li>
-            ))}
+            {(quick?.recent ?? []).map((b) => {
+              const batchLabel =
+                b.items > 1 && b.label === `${b.items} items`
+                  ? t("overview.recent.items", {
+                      count: b.items,
+                      formatted: formatNumber(b.items),
+                    })
+                  : b.label;
+              return (
+                <li key={`${b.time}:${b.label}`}>
+                  <span className="ov-recent-name">
+                    {batchLabel}
+                    <span className="ov-k"> · {b.source} · {ago(b.time, t)}</span>
+                  </span>
+                  <span className="ov-mono">{formatBytes(b.bytes)}</span>
+                </li>
+              );
+            })}
           </ul>
         </div>
       </div>
 
       <div className="ov-actions">
         <button className="ov-primary" onClick={() => onNavigate("dev")}>
-          {safeNow > 0 ? `Clean ${formatBytes(safeNow)} safely` : "Open Dev clean"}
+          {safeNow > 0
+            ? t("overview.actions.clean_safely", { size: formatBytes(safeNow) })
+            : t("overview.actions.open_dev")}
         </button>
-        <button onClick={() => onNavigate("history")}>See what grew</button>
-        <button onClick={() => onNavigate("bin")}>{BIN}</button>
-        <button onClick={() => onNavigate("deep")}>Deep clean</button>
+        <button onClick={() => onNavigate("history")}>{t("overview.actions.see_what_grew")}</button>
+        <button onClick={() => onNavigate("bin")}>
+          {t("overview.actions.bin", { context: PLATFORM_CONTEXT })}
+        </button>
+        <button onClick={() => onNavigate("deep")}>{t("overview.actions.deep_clean")}</button>
       </div>
     </>
   );

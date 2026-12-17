@@ -1,13 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { formatBytes, isWindows } from "../format";
+import type { TFunction } from "i18next";
+import { useTranslation } from "react-i18next";
+import { formatBytes } from "../format";
+import { PLATFORM_CONTEXT, translateBackendText } from "../i18n";
 import ConfirmClean from "../components/ConfirmClean";
 import type { SpaceForecast } from "../components/ForecastNote";
+import { verdictLabel } from "../components/deepVerdict";
 import type { Verdict } from "../types";
 import "../styles/history.css";
 
-const BIN = isWindows ? "Recycle Bin" : "Trash";
+function withNodes(text: string, nodes: Record<string, ReactNode>): ReactNode[] {
+  return text
+    .split(/\0([a-zA-Z0-9_]+)\0/)
+    .map((part, i) => (i % 2 === 1 ? <Fragment key={i}>{nodes[part]}</Fragment> : part));
+}
 
 interface SeriesPoint {
   ts: number;
@@ -122,46 +130,75 @@ const SHRUNK_SHOWN = 8;
 /// Ratings are fetched for this many of the biggest changes without asking.
 const AUTO_VERDICTS = 5;
 
-const date = (ts: number) => new Date(ts * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-const dateTime = (ts: number) =>
-  new Date(ts * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const fmtDate = (ts: number, locale: string) =>
+  new Date(ts * 1000).toLocaleDateString(locale, { month: "short", day: "numeric" });
+const fmtDateTime = (ts: number, locale: string) =>
+  new Date(ts * 1000).toLocaleString(locale, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
 
 const driveName = (mount: string) => mount.replace(/[\\/]+$/, "") || mount;
 const norm = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
 const signed = (n: number) => `${n < 0 ? "-" : "+"}${formatBytes(Math.abs(n))}`;
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-function verdictLabel(v: Verdict): string {
-  if (v.basis === "unknown") return "Unknown: look inside";
-  if (v.safety === "safe") return "Safe to remove";
-  if (v.safety === "caution") return "Remove with care";
-  return "Review first";
+function historyVerdictLabel(v: Verdict, t: TFunction): string {
+  if (v.basis === "unknown") return t("history.verdict_unknown");
+  return verdictLabel(v.safety, t);
+}
+
+function stageLabel(stage: string, t: TFunction): string {
+  switch (stage) {
+    case "Measuring folders":
+      return t("history.stages.measuring");
+    case "Looking at your caches":
+      return t("history.stages.looking");
+    case "Cleaning safe caches":
+      return t("history.stages.cleaning");
+    default:
+      return stage;
+  }
 }
 
 /// "C: lost 18 GB of free space since Oct 22: +12 GB Screen recordings, +6 GB editor\target"
-function headlines(c: Comparison): string[] {
+function headlines(c: Comparison, t: TFunction, locale: string): string[] {
   const top = c.grown.filter((g) => !g.covered).slice(0, 3);
   const root = c.root ? norm(c.root) : "";
   const out: string[] = [];
+  const since = fmtDate(c.from_ts, locale);
   for (const d of c.drives) {
     if (Math.abs(d.free_delta) < GB) continue;
     const lost = d.free_delta < 0;
-    let line = `${driveName(d.mount)} ${lost ? "lost" : "gained"} ${formatBytes(Math.abs(d.free_delta))} of free space since ${date(c.from_ts)}`;
+    const drive = driveName(d.mount);
+    const size = formatBytes(Math.abs(d.free_delta));
     // The folders explain the drive that holds the scanned root.
     const holdsRoot = root.startsWith(norm(d.mount));
     if (lost && holdsRoot && top.length > 0) {
-      line += `: ${top.map((g) => `${signed(g.delta)} ${g.label}`).join(", ")}`;
+      out.push(
+        t("history.headline_lost_detail", {
+          drive,
+          size,
+          since,
+          details: top.map((g) => `${signed(g.delta)} ${g.label}`).join(", "),
+        })
+      );
+    } else if (lost) {
+      out.push(t("history.headline_lost", { drive, size, since }));
+    } else {
+      out.push(t("history.headline_gained", { drive, size, since }));
     }
-    out.push(line);
   }
   return out;
 }
 
 function Spark({ points, total }: { points: SeriesPoint[]; total: number }) {
+  const { t } = useTranslation();
   const W = 320;
   const H = 56;
   if (points.length < 2) {
-    return <p className="hs-note">One reading so far. The chart appears after a second day.</p>;
+    return <p className="hs-note">{t("history.spark_one_reading")}</p>;
   }
   const t0 = points[0].ts;
   const span = Math.max(1, points[points.length - 1].ts - t0);
@@ -176,7 +213,11 @@ function Spark({ points, total }: { points: SeriesPoint[]; total: number }) {
       className="hs-spark"
       viewBox={`0 0 ${W} ${H}`}
       role="img"
-      aria-label={`Used space from ${formatBytes(values[0])} to ${formatBytes(values[values.length - 1])} over ${points.length} days`}
+      aria-label={t("history.spark_aria", {
+        count: points.length,
+        from: formatBytes(values[0]),
+        to: formatBytes(values[values.length - 1]),
+      })}
     >
       <polyline points={line} fill="none" stroke="var(--c-user)" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
     </svg>
@@ -186,13 +227,13 @@ function Spark({ points, total }: { points: SeriesPoint[]; total: number }) {
 function Reasons({ v }: { v: Verdict }) {
   return (
     <ul className="safety-reasons deep-why">
-      {v.what && <li className="deep-what">{v.what}</li>}
+      {v.what && <li className="deep-what">{translateBackendText(v.what)}</li>}
       {v.reasons.map((r) => (
         <li key={r.text} className={`reason-${r.level}`}>
           <span className="reason-mark" aria-hidden>
             {r.level === "ok" ? "✓" : r.level === "warn" ? "!" : "✕"}
           </span>
-          {r.text}
+          {translateBackendText(r.text)}
         </li>
       ))}
     </ul>
@@ -200,6 +241,8 @@ function Reasons({ v }: { v: Verdict }) {
 }
 
 export default function History({ onRecovered }: { onRecovered: (bytes: number) => void }) {
+  const { t, i18n } = useTranslation();
+  const locale = i18n.resolvedLanguage || i18n.language || "en";
   const [overview, setOverview] = useState<Overview | null>(null);
   const [compare, setCompare] = useState<Comparison | null>(null);
   const [root, setRoot] = useState<string | null>(null);
@@ -211,7 +254,7 @@ export default function History({ onRecovered }: { onRecovered: (bytes: number) 
   const [showCovered, setShowCovered] = useState(false);
   const [verdicts, setVerdicts] = useState<Record<string, PathVerdict | "loading" | "error">>({});
   const [draft, setDraft] = useState<Settings | null>(null);
-  const [savedNote, setSavedNote] = useState<string | null>(null);
+  const [savedNote, setSavedNote] = useState<"on" | "off" | null>(null);
   const [preview, setPreview] = useState<CleanRun | null>(null);
   const [working, setWorking] = useState<"preview" | "run" | null>(null);
   const [confirming, setConfirming] = useState(false);
@@ -340,7 +383,7 @@ export default function History({ onRecovered }: { onRecovered: (bytes: number) 
     try {
       const s = await invoke<Settings>("autocare_set", { settings: draft });
       setDraft(s);
-      setSavedNote(s.clean_enabled ? "Saved. Scheduled cleaning is on." : "Saved.");
+      setSavedNote(s.clean_enabled ? "on" : "off");
       await refresh();
     } catch (e) {
       setError(String(e));
@@ -390,6 +433,7 @@ export default function History({ onRecovered }: { onRecovered: (bytes: number) 
 
   const busyWork = taking || working != null;
   const total = overview?.roots.reduce((n, r) => n + r.snapshots.length, 0) ?? 0;
+  const compareHeadlines = compare?.available ? headlines(compare, t, locale) : [];
 
   return (
     <>
@@ -397,7 +441,7 @@ export default function History({ onRecovered }: { onRecovered: (bytes: number) 
         <ConfirmClean
           request={{
             kind: "cache",
-            title: `Clean ${plural(preview.removed.length, "cache", "caches")} now?`,
+            title: t("history.confirm_clean_title", { count: preview.removed.length }),
             items: preview.removed.map((i) => i.path),
             bytes: preview.freed_bytes,
           }}
@@ -409,14 +453,14 @@ export default function History({ onRecovered }: { onRecovered: (bytes: number) 
 
       <div className="view-head">
         <div>
-          <h2 className="view-title">Space history</h2>
-          <p className="view-sub">What grew since last time, when each drive fills up, and low-space alerts</p>
+          <h2 className="view-title">{t("history.title")}</h2>
+          <p className="view-sub">{t("history.sub")}</p>
         </div>
         {taking ? (
-          <button className="btn" onClick={cancel}>Cancel</button>
+          <button className="btn" onClick={cancel}>{t("history.cancel")}</button>
         ) : (
           <button className="btn" onClick={takeSnapshot} disabled={busyWork}>
-            Take a snapshot now
+            {t("history.take_snapshot")}
           </button>
         )}
       </div>
@@ -424,7 +468,9 @@ export default function History({ onRecovered }: { onRecovered: (bytes: number) 
       {error && (
         <div className="banner-error">
           <span>{error}</span>
-          <button className="btn-ghost" onClick={() => setError(null)}>Dismiss</button>
+          <button className="btn-ghost" onClick={() => setError(null)}>
+            {t("history.dismiss")}
+          </button>
         </div>
       )}
 
@@ -432,12 +478,15 @@ export default function History({ onRecovered }: { onRecovered: (bytes: number) 
         <div className="banner-info hs-progress">
           <div className="meter-head">
             <span>
-              {progress.stage}
+              {stageLabel(progress.stage, t)}
               {progress.current && ` · ${progress.current}`}
             </span>
             {progress.total > 0 && (
               <span className="meter-value">
-                {Math.min(progress.done, progress.total)} of {progress.total}
+                {t("history.progress_of", {
+                  done: Math.min(progress.done, progress.total),
+                  total: progress.total,
+                })}
               </span>
             )}
           </div>
@@ -451,20 +500,25 @@ export default function History({ onRecovered }: { onRecovered: (bytes: number) 
             />
           </div>
           <div className="hs-progress-actions">
-            <button className="btn-ghost sm" onClick={cancel}>Cancel</button>
+            <button className="btn-ghost sm" onClick={cancel}>{t("history.cancel")}</button>
           </div>
         </div>
       )}
 
       {!overview && !error && (
-        <div className="empty-state"><div className="spinner" /><p>Reading the history…</p></div>
+        <div className="empty-state">
+          <div className="spinner" />
+          <p>{t("history.reading_empty")}</p>
+        </div>
       )}
 
       {overview && (
         <>
-          <h2 className="section-title">Forecast</h2>
+          <h2 className="section-title">{t("history.forecast_title")}</h2>
           {overview.drives.length === 0 && (
-            <div className="empty-state"><p>No drive readings yet. Jharu records one when it starts and every few hours after.</p></div>
+            <div className="empty-state">
+              <p>{t("history.no_drive_readings")}</p>
+            </div>
           )}
           <div className="hs-drives">
             {overview.drives.map((d) => (
@@ -472,22 +526,23 @@ export default function History({ onRecovered }: { onRecovered: (bytes: number) 
                 <div className="hs-drive-head">
                   <span className="finding-name">{driveName(d.mount)}</span>
                   <span className="model-meta">
-                    {formatBytes(d.free)} free of {formatBytes(d.total)}
-                    {d.removable && " · removable"}
+                    {t("history.drive_free_of", {
+                      free: formatBytes(d.free),
+                      total: formatBytes(d.total),
+                    })}
+                    {d.removable && t("history.removable_suffix")}
                   </span>
                 </div>
                 <Spark points={d.points} total={d.total} />
-                <p className={`hs-forecast hs-trend-${d.forecast.trend}`}>{d.forecast.summary}</p>
+                <p className={`hs-forecast hs-trend-${d.forecast.trend}`}>{translateBackendText(d.forecast.summary)}</p>
               </div>
             ))}
           </div>
           <p className="footnote left">
-            Readings are kept for {overview.retention_days} days, one per day once they are older than two days. The
-            forecast is the median of the day-to-day trend over the last 30 days, so one big download or cleanup does
-            not swing it.
+            {t("history.forecast_footnote", { days: overview.retention_days })}
           </p>
 
-          <h2 className="section-title">What grew</h2>
+          <h2 className="section-title">{t("history.what_grew_title")}</h2>
           {compare && !compare.available && (
             <div className="banner-info">
               {compare.note}
@@ -495,7 +550,7 @@ export default function History({ onRecovered }: { onRecovered: (bytes: number) 
                 <>
                   {" "}
                   <button className="btn-ghost sm" onClick={takeSnapshot} disabled={busyWork}>
-                    Take a snapshot of your home folder
+                    {t("history.take_home_snapshot")}
                   </button>
                 </>
               )}
@@ -507,7 +562,7 @@ export default function History({ onRecovered }: { onRecovered: (bytes: number) 
               <div className="hs-controls">
                 {roots.length > 1 && (
                   <label>
-                    Folder{" "}
+                    {t("history.folder_label")}{" "}
                     <select value={activeRoot ?? ""} onChange={(e) => chooseRoot(e.target.value)}>
                       {roots.map((r) => (
                         <option key={r.root} value={r.root}>{r.root}</option>
@@ -516,27 +571,32 @@ export default function History({ onRecovered }: { onRecovered: (bytes: number) 
                   </label>
                 )}
                 <label>
-                  Compare {dateTime(compare.to_ts)} with{" "}
+                  {t("history.compare_with", { date: fmtDateTime(compare.to_ts, locale) })}{" "}
                   <select value={from == null ? "auto" : String(from)} onChange={(e) => chooseFrom(e.target.value)}>
-                    <option value="auto">about a week earlier ({date(compare.from_ts)})</option>
+                    <option value="auto">
+                      {t("history.about_week_earlier", { date: fmtDate(compare.from_ts, locale) })}
+                    </option>
                     {baselines.map((s) => (
-                      <option key={s.ts} value={s.ts}>{dateTime(s.ts)}</option>
+                      <option key={s.ts} value={s.ts}>{fmtDateTime(s.ts, locale)}</option>
                     ))}
                   </select>
                 </label>
               </div>
 
-              {headlines(compare).map((h) => (
+              {compareHeadlines.map((h) => (
                 <p key={h} className="hs-headline">{h}</p>
               ))}
-              {headlines(compare).length === 0 && (
+              {compareHeadlines.length === 0 && (
                 <p className="hs-headline">
-                  No drive's free space changed by 1 GB or more between {date(compare.from_ts)} and {date(compare.to_ts)}.
+                  {t("history.no_drive_change", {
+                    from: fmtDate(compare.from_ts, locale),
+                    to: fmtDate(compare.to_ts, locale),
+                  })}
                 </p>
               )}
 
               {grown.length === 0 ? (
-                <div className="banner-info">No folder grew by 50 MB or more in that time.</div>
+                <div className="banner-info">{t("history.no_folder_grew")}</div>
               ) : (
                 <div className="findings">
                   {grown.map((g) => {
@@ -546,17 +606,27 @@ export default function History({ onRecovered }: { onRecovered: (bytes: number) 
                         <div className="hs-row-main">
                           <div className="finding-title">
                             <span className="finding-name">{g.label}</span>
-                            {g.is_new && <span className="badge stale" title="It was not among the largest folders in the older snapshot">new</span>}
-                            {g.covered && <span className="badge stale" title="Most of this growth is in a folder inside it">contains the growth</span>}
+                            {g.is_new && (
+                              <span className="badge stale" title={t("history.badge_new_tip")}>
+                                {t("history.badge_new")}
+                              </span>
+                            )}
+                            {g.covered && (
+                              <span className="badge stale" title={t("history.badge_covered_tip")}>
+                                {t("history.badge_covered")}
+                              </span>
+                            )}
                             {typeof v === "object" && v.verdict && (
                               <span
                                 className={`badge safety-${v.verdict.basis === "unknown" ? "caution" : v.verdict.safety}`}
-                                title="Deep clean's rating of removing this whole folder"
+                                title={t("history.verdict_tip")}
                               >
-                                {verdictLabel(v.verdict)}
+                                {historyVerdictLabel(v.verdict, t)}
                               </span>
                             )}
-                            {typeof v === "object" && v.protected && <span className="badge stale">System location</span>}
+                            {typeof v === "object" && v.protected && (
+                              <span className="badge stale">{t("history.system_location")}</span>
+                            )}
                           </div>
                           <code className="finding-path">{g.path}</code>
                           <div className="hs-bar" aria-hidden>
@@ -564,13 +634,16 @@ export default function History({ onRecovered }: { onRecovered: (bytes: number) 
                           </div>
                           <span className="model-meta">
                             {g.is_new
-                              ? `${formatBytes(g.new_bytes)} now, not among the largest folders before`
-                              : `${formatBytes(g.old_bytes)} then, ${formatBytes(g.new_bytes)} now`}
+                              ? t("history.size_new", { now: formatBytes(g.new_bytes) })
+                              : t("history.size_then_now", {
+                                  then: formatBytes(g.old_bytes),
+                                  now: formatBytes(g.new_bytes),
+                                })}
                           </span>
-                          {v === "loading" && <span className="model-meta">Checking whether it is safe to remove…</span>}
-                          {v === "error" && <span className="model-meta">Could not check this folder.</span>}
-                          {typeof v === "object" && !v.exists && <span className="model-meta">{v.hint}</span>}
-                          {typeof v === "object" && v.protected && <span className="model-meta">{v.hint}</span>}
+                          {v === "loading" && <span className="model-meta">{t("history.checking_safety")}</span>}
+                          {v === "error" && <span className="model-meta">{t("history.check_error")}</span>}
+                          {typeof v === "object" && !v.exists && <span className="model-meta">{translateBackendText(v.hint)}</span>}
+                          {typeof v === "object" && v.protected && <span className="model-meta">{translateBackendText(v.hint)}</span>}
                           {typeof v === "object" && v.verdict && <Reasons v={v.verdict} />}
                         </div>
                         <div className="finding-size">
@@ -578,9 +651,13 @@ export default function History({ onRecovered }: { onRecovered: (bytes: number) 
                         </div>
                         <div className="hs-actions">
                           {v === undefined && !g.is_gone && (
-                            <button className="btn-ghost sm" onClick={() => askVerdict(g.path)}>Is it safe?</button>
+                            <button className="btn-ghost sm" onClick={() => askVerdict(g.path)}>
+                              {t("history.is_it_safe")}
+                            </button>
                           )}
-                          <button className="btn-ghost sm" onClick={() => reveal(g.path)}>Show</button>
+                          <button className="btn-ghost sm" onClick={() => reveal(g.path)}>
+                            {t("history.show")}
+                          </button>
                         </div>
                       </div>
                     );
@@ -591,12 +668,14 @@ export default function History({ onRecovered }: { onRecovered: (bytes: number) 
               <div className="hs-toggles">
                 {coveredCount > 0 && (
                   <button className="btn-ghost sm" onClick={() => setShowCovered((s) => !s)}>
-                    {showCovered ? "Hide the folders that only contain the growth" : `Also show ${plural(coveredCount, "enclosing folder", "enclosing folders")}`}
+                    {showCovered
+                      ? t("history.hide_covered")
+                      : t("history.show_covered", { count: coveredCount })}
                   </button>
                 )}
                 {(compare.shrunk.length > 0) && (
                   <button className="btn-ghost sm" onClick={() => setShowShrunk((s) => !s)}>
-                    {showShrunk ? "Hide folders that shrank" : "Show folders that shrank"}
+                    {showShrunk ? t("history.hide_shrunk") : t("history.show_shrunk")}
                   </button>
                 )}
               </div>
@@ -608,10 +687,19 @@ export default function History({ onRecovered }: { onRecovered: (bytes: number) 
                       <div className="hs-row-main">
                         <div className="finding-title">
                           <span className="finding-name">{g.label}</span>
-                          {g.is_gone && <span className="badge stale" title="It was not among the largest folders in the newer snapshot">gone or much smaller</span>}
+                          {g.is_gone && (
+                            <span className="badge stale" title={t("history.badge_gone_tip")}>
+                              {t("history.badge_gone")}
+                            </span>
+                          )}
                         </div>
                         <code className="finding-path">{g.path}</code>
-                        <span className="model-meta">{formatBytes(g.old_bytes)} then, {formatBytes(g.new_bytes)} now</span>
+                        <span className="model-meta">
+                          {t("history.size_then_now", {
+                            then: formatBytes(g.old_bytes),
+                            now: formatBytes(g.new_bytes),
+                          })}
+                        </span>
                       </div>
                       <div className="finding-size">
                         <span className="size">{signed(g.delta)}</span>
@@ -621,50 +709,54 @@ export default function History({ onRecovered }: { onRecovered: (bytes: number) 
                 </div>
               )}
 
-              <p className="footnote left">
-                Sizes count each file once, like Deep clean. A folder that was not among the largest 300 in the older
-                snapshot is shown as growing by at least its size minus about 20 MB. The safety rating is Deep clean's
-                for removing the whole folder; nothing here removes anything.
-              </p>
+              <p className="footnote left">{t("history.what_grew_footnote")}</p>
             </>
           )}
 
-          <h2 className="section-title">Alerts and scheduled cleaning</h2>
+          <h2 className="section-title">{t("history.alerts_title")}</h2>
           {draft && (
             <div className="hs-settings">
               <div className="hs-setting">
                 <label className="hs-check">
                   <input type="checkbox" checked={draft.alerts_enabled} onChange={(e) => patch({ alerts_enabled: e.target.checked })} />
-                  <span>Notify me when a drive is low on free space</span>
+                  <span>{t("history.notify_low_space")}</span>
                 </label>
                 <div className="hs-fields">
                   <label>
-                    Below{" "}
-                    <input
-                      type="number"
-                      min={1}
-                      max={2000}
-                      value={draft.low_space_gb}
-                      onChange={(e) => patch({ low_space_gb: Number(e.target.value) || 1 })}
-                      disabled={!draft.alerts_enabled}
-                    />{" "}
-                    GB free
+                    {withNodes(t("history.below_gb_free", { input: "\0input\0" }), {
+                      input: (
+                        <input
+                          type="number"
+                          min={1}
+                          max={2000}
+                          value={draft.low_space_gb}
+                          onChange={(e) => patch({ low_space_gb: Number(e.target.value) || 1 })}
+                          disabled={!draft.alerts_enabled}
+                        />
+                      ),
+                    })}
                   </label>
                   <label>
-                    Check every{" "}
-                    <select value={draft.check_hours} onChange={(e) => patch({ check_hours: Number(e.target.value) })}>
-                      {[1, 3, 6, 12, 24].map((h) => (
-                        <option key={h} value={h}>{plural(h, "hour", "hours")}</option>
-                      ))}
-                    </select>
+                    {withNodes(t("history.check_every", { select: "\0select\0" }), {
+                      select: (
+                        <select value={draft.check_hours} onChange={(e) => patch({ check_hours: Number(e.target.value) })}>
+                          {[1, 3, 6, 12, 24].map((h) => (
+                            <option key={h} value={h}>
+                              {t("history.hours", { count: h })}
+                            </option>
+                          ))}
+                        </select>
+                      ),
+                    })}
                   </label>
                   <button className="btn-ghost sm" onClick={() => invoke("autocare_test_alert").catch((e) => setError(String(e)))}>
-                    Send a test alert
+                    {t("history.send_test_alert")}
                   </button>
                 </div>
                 <p className="model-meta">
-                  Removable drives and drives under 20 GB are ignored. Each drive is mentioned at most once a day.
-                  {overview.state.last_check > 0 && ` Last check: ${dateTime(overview.state.last_check)}.`}
+                  {t("history.alerts_note")}
+                  {overview.state.last_check > 0 &&
+                    ` ${t("history.last_check", { date: fmtDateTime(overview.state.last_check, locale) })}`}
                 </p>
               </div>
 
@@ -672,51 +764,65 @@ export default function History({ onRecovered }: { onRecovered: (bytes: number) 
                 <label className="hs-check">
                   <input type="checkbox" checked={draft.clean_enabled} onChange={(e) => patch({ clean_enabled: e.target.checked })} />
                   <span>
-                    <strong>Clean safe caches on a schedule</strong> (off by default)
+                    <strong>{t("history.schedule_clean_strong")}</strong> {t("history.off_by_default")}
                   </span>
                 </label>
                 <div className="hs-fields">
                   <label>
-                    Every{" "}
-                    <input
-                      type="number"
-                      min={1}
-                      max={90}
-                      value={draft.clean_every_days}
-                      onChange={(e) => patch({ clean_every_days: Number(e.target.value) || 1 })}
-                      disabled={!draft.clean_enabled}
-                    />{" "}
-                    days
+                    {withNodes(t("history.every_days", { input: "\0input\0" }), {
+                      input: (
+                        <input
+                          type="number"
+                          min={1}
+                          max={90}
+                          value={draft.clean_every_days}
+                          onChange={(e) => patch({ clean_every_days: Number(e.target.value) || 1 })}
+                          disabled={!draft.clean_enabled}
+                        />
+                      ),
+                    })}
                   </label>
                   <label>
-                    Only caches idle for{" "}
-                    <input
-                      type="number"
-                      min={1}
-                      max={365}
-                      value={draft.clean_idle_days}
-                      onChange={(e) => patch({ clean_idle_days: Number(e.target.value) || 1 })}
-                    />{" "}
-                    days
+                    {withNodes(t("history.idle_for_days", { input: "\0input\0" }), {
+                      input: (
+                        <input
+                          type="number"
+                          min={1}
+                          max={365}
+                          value={draft.clean_idle_days}
+                          onChange={(e) => patch({ clean_idle_days: Number(e.target.value) || 1 })}
+                        />
+                      ),
+                    })}
                   </label>
                 </div>
                 <ul className="hs-rules">
-                  <li>Only Dev clean findings rated <strong>Safe</strong> whose tool rebuilds them by itself. Caution and Risky findings, models, environments and Docker are never touched.</li>
-                  <li>Each one is checked again right before it is removed: still Safe, no program running from it, nothing changed in it recently.</li>
-                  <li>Everything goes to the {BIN}. What was moved is listed below.</li>
-                  <li>It never starts while a scan or clean is running, and only runs while Jharu is open.</li>
+                  <li>
+                    {withNodes(t("history.rule_1", { safe: "\0safe\0" }), {
+                      safe: <strong>{t("history.rule_safe_word")}</strong>,
+                    })}
+                  </li>
+                  <li>{t("history.rule_2")}</li>
+                  <li>{t("history.rule_3", { context: PLATFORM_CONTEXT })}</li>
+                  <li>{t("history.rule_4")}</li>
                 </ul>
                 <p className="model-meta">
-                  {overview.state.last_clean > 0 ? `Last run: ${dateTime(overview.state.last_clean)}.` : "Has not run yet."}
+                  {overview.state.last_clean > 0
+                    ? t("history.last_run", { date: fmtDateTime(overview.state.last_clean, locale) })
+                    : t("history.never_run")}
                 </p>
               </div>
 
               <div className="hs-save">
-                <button className="btn" onClick={save} disabled={!dirty}>Save settings</button>
+                <button className="btn" onClick={save} disabled={!dirty}>{t("history.save_settings")}</button>
                 <button className="btn" onClick={runPreview} disabled={busyWork || overview.busy}>
-                  {working === "preview" ? "Looking…" : "Preview what it would clean"}
+                  {working === "preview" ? t("history.looking") : t("history.preview_btn")}
                 </button>
-                {savedNote && !dirty && <span className="model-meta">{savedNote}</span>}
+                {savedNote && !dirty && (
+                  <span className="model-meta">
+                    {savedNote === "on" ? t("history.saved_clean_on") : t("history.saved")}
+                  </span>
+                )}
               </div>
             </div>
           )}
@@ -725,8 +831,11 @@ export default function History({ onRecovered }: { onRecovered: (bytes: number) 
             <div className="hs-preview">
               <h3 className="section-title">
                 {preview.removed.length === 0
-                  ? "Nothing qualifies right now"
-                  : `Would clean ${plural(preview.removed.length, "cache", "caches")}, ${formatBytes(preview.freed_bytes)}`}
+                  ? t("history.preview_empty")
+                  : t("history.preview_would_clean", {
+                      count: preview.removed.length,
+                      size: formatBytes(preview.freed_bytes),
+                    })}
               </h3>
               {preview.removed.length > 0 && (
                 <>
@@ -738,13 +847,13 @@ export default function History({ onRecovered }: { onRecovered: (bytes: number) 
                     ))}
                   </ul>
                   <button className="btn-clean" onClick={() => setConfirming(true)} disabled={busyWork}>
-                    Clean these now ({formatBytes(preview.freed_bytes)})
+                    {t("history.clean_these_now", { size: formatBytes(preview.freed_bytes) })}
                   </button>
                 </>
               )}
               {preview.skipped.length > 0 && (
                 <details>
-                  <summary>Left alone ({preview.skipped.length})</summary>
+                  <summary>{t("history.left_alone_count", { count: preview.skipped.length })}</summary>
                   <ul className="hs-list">
                     {preview.skipped.map((s) => (
                       <li key={s}>{s}</li>
@@ -757,35 +866,58 @@ export default function History({ onRecovered }: { onRecovered: (bytes: number) 
 
           {lastRun && (
             <div className="banner-info">
-              Moved {plural(lastRun.removed.length, "cache", "caches")} to the {BIN} ({formatBytes(lastRun.freed_bytes)}).
-              {lastRun.skipped.length > 0 && ` ${plural(lastRun.skipped.length, "was", "were")} left alone; see the log below.`}
+              {t("history.moved_to_bin", {
+                context: PLATFORM_CONTEXT,
+                count: lastRun.removed.length,
+                size: formatBytes(lastRun.freed_bytes),
+              })}
+              {lastRun.skipped.length > 0 &&
+                ` ${t("history.left_alone_note", { count: lastRun.skipped.length })}`}
             </div>
           )}
 
           <h2 className="section-title">
-            What Jharu cleaned <span className="count">{overview.runs.length}</span>
+            {t("history.cleaned_log_title")} <span className="count">{overview.runs.length}</span>
           </h2>
           {overview.runs.length === 0 ? (
-            <p className="view-sub">Nothing yet. Automatic cleans are written here, with what they moved and what they left.</p>
+            <p className="view-sub">{t("history.cleaned_log_empty")}</p>
           ) : (
             <div className="findings">
               {overview.runs.map((r) => (
                 <details key={r.ts} className="hs-run">
                   <summary>
-                    <span className="finding-name">{dateTime(r.ts)}</span>
-                    <span className="badge stale">{r.trigger === "scheduled" ? "scheduled" : "run by you"}</span>
+                    <span className="finding-name">{fmtDateTime(r.ts, locale)}</span>
+                    <span className="badge stale">
+                      {r.trigger === "scheduled"
+                        ? t("history.trigger_scheduled")
+                        : t("history.trigger_manual")}
+                    </span>
                     <span className="hs-run-sum">
-                      {r.removed.length === 0 ? "nothing moved" : `${plural(r.removed.length, "cache", "caches")}, ${formatBytes(r.freed_bytes)}`}
+                      {r.removed.length === 0
+                        ? t("history.nothing_moved")
+                        : t("history.run_summary", {
+                            count: r.removed.length,
+                            size: formatBytes(r.freed_bytes),
+                          })}
                     </span>
                   </summary>
                   <ul className="hs-list">
                     {r.removed.map((i) => (
                       <li key={i.path}>
-                        Moved <strong>{i.name}</strong> <code>{i.path}</code> <span className="hs-size">{formatBytes(i.bytes)}</span>
+                        {withNodes(
+                          t("history.moved_item", { name: "\0name\0", path: "\0path\0" }),
+                          {
+                            name: <strong>{i.name}</strong>,
+                            path: <code>{i.path}</code>,
+                          }
+                        )}{" "}
+                        <span className="hs-size">{formatBytes(i.bytes)}</span>
                       </li>
                     ))}
                     {r.skipped.map((s) => (
-                      <li key={s} className="hs-skipped">Left alone: {s}</li>
+                      <li key={s} className="hs-skipped">
+                        {t("history.left_alone_item", { item: s })}
+                      </li>
                     ))}
                     {r.errors.map((s) => (
                       <li key={s} className="reason-bad">{s}</li>

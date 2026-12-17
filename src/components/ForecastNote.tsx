@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { useTranslation } from "react-i18next";
+import { translateBackendText } from "../i18n";
 import "../styles/history.css";
 
 /// The space history's verdict on one drive: when it fills, or why there is
@@ -28,6 +30,7 @@ export function loadForecasts(): Promise<SpaceForecast[]> {
 }
 
 export default function ForecastNote({ mount }: { mount: string }) {
+  const { t } = useTranslation();
   const [forecast, setForecast] = useState<SpaceForecast | null>(null);
 
   useEffect(() => {
@@ -43,7 +46,7 @@ export default function ForecastNote({ mount }: { mount: string }) {
   if (!forecast) return null;
   return (
     <p className="forecast-note hs-drive-note">
-      <strong>From Jharu's space history:</strong> {forecast.summary}
+      <strong>{t("forecast_note.prefix")}</strong> {translateBackendText(forecast.summary)}
     </p>
   );
 }
