@@ -61,14 +61,17 @@ export default function Uninstaller({ onRecovered }: { onRecovered: (bytes: numb
     try {
       // Windows programs must run their own uninstaller so they can
       // unregister properly; leftovers are swept afterwards.
-      if (selected.uninstall_command) {
-        await invoke("run_uninstaller", { command: selected.uninstall_command });
+      if (selected.uninstall_id) {
+        await invoke("run_uninstaller", { appId: selected.uninstall_id });
+        let sweepErrors: string[] = [];
         const leftovers = [...checked].filter((p) => p !== selected.path);
         if (leftovers.length) {
           const swept = await invoke<CleanOutcome>("clean_paths", { paths: leftovers, source: "Uninstaller" });
-          if (swept.errors.length) setError(swept.errors.join("; "));
+          sweepErrors = swept.errors;
           onRecovered(swept.freed_bytes);
         }
+        await scan();
+        if (sweepErrors.length) setError(sweepErrors.join("; "));
         setSelected(null);
         setLeftovers(null);
         return;
@@ -76,7 +79,9 @@ export default function Uninstaller({ onRecovered }: { onRecovered: (bytes: numb
       const outcome = await invoke<CleanOutcome>("clean_paths", { paths: [...checked], source: "Uninstaller" });
       if (outcome.errors.length) setError(outcome.errors.join("; "));
       onRecovered(outcome.freed_bytes);
-      setApps((a) => (a ? a.filter((x) => x.path !== selected.path) : a));
+      if (outcome.moved_paths.includes(selected.path)) {
+        setApps((a) => (a ? a.filter((x) => x.path !== selected.path) : a));
+      }
       setSelected(null);
       setLeftovers(null);
     } catch (e) {

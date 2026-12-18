@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { formatBytes } from "../format";
 import ConfirmClean from "../components/ConfirmClean";
 import type { CleanOutcome, ModelEntry, ModelReport } from "../types";
+import { modelKey } from "../modelIdentity";
 
 type Filter = "all" | "unused";
 
@@ -58,11 +59,11 @@ export default function Models({ onRecovered }: { onRecovered: (bytes: number) =
 
   const selectAllUnused = () => {
     if (!report) return;
-    setSelected(new Set(report.models.filter((m) => !m.used_since_download).map((m) => m.name)));
+    setSelected(new Set(report.models.filter((m) => !m.used_since_download).map(modelKey)));
   };
 
   const selectedModels: ModelEntry[] =
-    report?.models.filter((m) => selected.has(m.name)) ?? [];
+    report?.models.filter((m) => selected.has(modelKey(m))) ?? [];
   const selectedBytes = selectedModels.reduce((a, m) => a + m.exclusive_bytes, 0);
 
   const removeSelected = async () => {
@@ -88,7 +89,7 @@ export default function Models({ onRecovered }: { onRecovered: (bytes: number) =
           request={{
             kind: "model",
             title: `Remove ${selectedModels.length} model${selectedModels.length === 1 ? "" : "s"}?`,
-            items: selectedModels.map((m) => m.name),
+            items: selectedModels.map((m) => `${m.provider}: ${m.name}`),
             bytes: selectedBytes,
             risky: selectedModels.some((m) => m.used_since_download),
           }}
@@ -189,11 +190,11 @@ export default function Models({ onRecovered }: { onRecovered: (bytes: number) =
               <div className="empty-state"><p>No models in this view.</p></div>
             )}
             {visible.map((m) => (
-              <label key={m.name} className="model-row">
+              <label key={modelKey(m)} className="model-row">
                 <input
                   type="checkbox"
-                  checked={selected.has(m.name)}
-                  onChange={() => toggle(m.name)}
+                  checked={selected.has(modelKey(m))}
+                  onChange={() => toggle(modelKey(m))}
                 />
                 <div className="model-main">
                   <div className="finding-title">

@@ -104,7 +104,7 @@ export default function DeepClean({ onRecovered }: { onRecovered: (bytes: number
       if (outcome.errors.length) setError(outcome.errors.join("; "));
       onRecovered(outcome.freed_bytes);
       const key = currentPath ?? ROOT;
-      const updated = entries.filter((e) => e.path !== entry.path);
+      const updated = entries.filter((e) => !outcome.moved_paths.includes(e.path));
       cache.current.set(key, updated);
       setEntries(updated);
     } catch (e) {

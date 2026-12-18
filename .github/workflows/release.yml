@@ -28,7 +28,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
 
       - uses: dtolnay/rust-toolchain@stable
@@ -40,6 +40,9 @@ jobs:
           workspaces: src-tauri
 
       - run: npm ci
+      - run: npm test
+      - run: cargo test --locked --lib
+        working-directory: src-tauri
 
       - name: Install the Windows signing tool
         if: matrix.platform == 'windows-latest'

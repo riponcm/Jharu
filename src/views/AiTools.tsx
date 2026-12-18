@@ -292,7 +292,7 @@ export default function AiTools({
               {chosen.length > 8 && <li>and {chosen.length - 8} more</li>}
             </ul>
             <div className="modal-total">
-              <span>Space reclaimed</span>
+              <span>Space released after emptying the bin</span>
               <strong>{formatBytes(chosenBytes)}</strong>
             </div>
             <p className="modal-foot">

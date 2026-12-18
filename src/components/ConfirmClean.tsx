@@ -86,12 +86,12 @@ export default function ConfirmClean({
         </div>
 
         <div className="modal-total">
-          <span>Space reclaimed</span>
+          <span>Space released after emptying the bin</span>
           <strong>{formatBytes(request.bytes)}</strong>
         </div>
 
         <p className="modal-foot">
-          Everything moves to the Trash, so you can put it back until you empty it.
+          Files move to the bin and can be restored until you empty it. Disk space is released when the bin is emptied.
         </p>
 
         <div className="modal-actions">
