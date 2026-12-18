@@ -31,7 +31,7 @@ Current version: **v1.0.0** · [All releases and release notes](https://github.c
 
 ## What is Jharu?
 
-Jharu is a desktop disk cleanup app built specifically for software developers and machine learning engineers. Generic disk space analyzers show you folder sizes; Jharu understands what the data actually is. It ships a knowledge base of known cache and data locations, classifies everything it finds, explains each item in plain language, rates how safe it is to delete, and moves removed data to the Trash or Recycle Bin — never a permanent delete.
+Jharu is a desktop disk cleanup app built specifically for software developers and machine learning engineers. Generic disk space analyzers show you folder sizes; Jharu understands what the data actually is. It ships a knowledge base of known cache and data locations, classifies everything it finds, explains each item in plain language, rates how safe it is to delete, and moves file cleanup items to the Trash or Recycle Bin. Emptying the bin releases the disk space. Bin purges and some explicitly confirmed system actions are permanent.
 
 Typical problems Jharu solves:
 
@@ -114,7 +114,7 @@ See a scan, a plain-English breakdown, and a click to clean — with the real nu
 ## Features
 
 **Overview.**
-The page Jharu opens on. A ring for every drive with when it fills up, what Jharu has saved (from its Recycle Bin log, week by week), what can be cleaned right now split into safe, with care and review first, live CPU and memory, a map of where the system drive's space goes (from the last Deep clean of it), and the latest cleans. A small card asks for a GitHub star or a share, and leads with what Jharu has saved once that passes a gigabyte; closing it or starring hides it for good.
+The page Jharu opens on. A ring for every drive with when it fills up, what Jharu has moved to the bin (from its Recycle Bin log, week by week), what can be cleaned right now split into safe, with care and review first, live CPU and memory, a map of where the system drive's space goes (from the last Deep clean of it), and the latest cleans. A small card asks for a GitHub star or a share, and leads with what Jharu has moved to the bin once that passes a gigabyte; closing it or starring hides it for good.
 
 **ML models — keep what you use, remove what you never loaded.**
 Every downloaded model listed individually, across Hugging Face, Ollama, Whisper, PyTorch and Keras. Jharu distinguishes models you have actually loaded from models that were downloaded once and never opened since, so you can reclaim the second kind without touching the first. Ollama layers shared between models are kept, so removing one model never breaks another. No other cleaner makes this distinction.
@@ -129,7 +129,7 @@ Finds every virtualenv and conda environment, sizes the packages inside them, an
 Finds the spare checkouts that `git worktree`, Claude Code and Codex leave behind, each one a full copy of its repository. Jharu asks git whether each worktree's commits are already on the main branch and whether anything is uncommitted, ignores files that differ only in line endings, and preselects only the merged, clean ones. Worktrees with unmerged commits or uncommitted files are kept, with the exact commits and files listed. Branches are never deleted, so any removed worktree can be recreated with `git worktree add`.
 
 **Build folders.**
-Finds build output inside your projects, in the way of npkill and kondo, but a folder is offered only when the project beside it confirms what it is: `node_modules` next to a `package.json`, Rust `target` next to a `Cargo.toml` holding Cargo's `CACHEDIR.TAG`, `dist` or `build` only when `.gitignore` lists them and the project has a build command, plus `.next`, `.nuxt`, `__pycache__`, `.pytest_cache`, `.mypy_cache`, `.tox`, Gradle `build` and `.gradle`, `.dart_tool`, `Pods`, CMake build folders and `.venv`. Each project shows when its own source files last changed (not its build output), each folder shows the real space freed and the command that brings it back. Safe means the build rebuilds it by itself or a lockfile makes the reinstall identical; virtualenvs and CMake folders are Caution, and anything a dev server or build tool is running from, or whose lock file is held, is skipped. Sort by size, filter by projects untouched for 30, 90 or 180 days, add your own search folders. Removal goes to the Trash or Recycle Bin with progress and a Cancel button.
+Finds build output inside your projects, in the way of npkill and kondo, but a folder is offered only when the project beside it confirms what it is: `node_modules` next to a `package.json`, Rust `target` next to a `Cargo.toml` holding Cargo's `CACHEDIR.TAG`, `dist` or `build` only when `.gitignore` lists them and the project has a build command, plus `.next`, `.nuxt`, `__pycache__`, `.pytest_cache`, `.mypy_cache`, `.tox`, Gradle `build` and `.gradle`, `.dart_tool`, `Pods`, CMake build folders and `.venv`. Each project shows when its own source files last changed (not its build output), each folder shows the space released after emptying the bin and the command that brings it back. Safe means the build rebuilds it by itself or a lockfile makes the reinstall identical; virtualenvs and CMake folders are Caution, and anything a dev server or build tool is running from, or whose lock file is held, is skipped. Sort by size, filter by projects untouched for 30, 90 or 180 days, add your own search folders. Removal goes to the Trash or Recycle Bin with progress and a Cancel button.
 
 **AI tools.**
 Finds what AI coding assistants leave behind, tool by tool: Claude Code and the Claude desktop app, OpenAI Codex, Cursor, Windsurf (Codeium), GitHub Copilot in VS Code, Continue and Aider. Caches, logs and downloads that the tool rebuilds are rated safe once the tool is closed and held back while it runs. Conversation transcripts, memory, settings and extensions are rated risky: they are listed with size and age, never preselected, and old sessions can be trimmed with an "older than N days" choice (today's are never touched, and a project's memory notes are left alone). An editor's per-project storage is flagged "project folder is gone" when the project no longer exists, and left alone when it does. Aider's files inside your projects are only listed. Each item is checked again just before it moves to the Recycle Bin or Trash, with progress and a Cancel button; spare git checkouts are left to the Git worktrees tab.
@@ -213,7 +213,7 @@ Generic cleaners are built to look busy and sell a subscription. Jharu does one 
 
 ## Safety model
 
-- Nothing is ever permanently deleted. Every clean action moves data to the Trash or Recycle Bin, where it can be restored. The one exception is System space, whose targets are not files (restore points, snapshots, Docker data, the hibernation setting): each of those actions says whether it can be undone and needs its own confirmation.
+- File cleanup moves data to the Trash or Recycle Bin, where it can be restored until the bin is emptied. Moving files to the bin does not immediately release disk space. Emptying the bin is permanent and requires confirmation. System space actions (restore points, snapshots, Docker data, the hibernation setting) have their own confirmation explaining whether they can be undone.
 - Every finding carries a safety rating: safe to clear, re-downloadable, or review first.
 - Operating system locations are protected and excluded from cleaning entirely.
 - Every clean is confirmed by a dialog that states the actual consequence — a cache rebuilds itself, a model is re-downloaded, an environment must be recreated, your own files are gone for good.
@@ -273,7 +273,7 @@ Jharu's Uninstaller lists every installed app together with the data it has accu
 | Layer | Technology |
 | --- | --- |
 | Scanner | Rust with parallel directory walking (`jwalk`) |
-| Safety | OS trash integration (`trash`), never permanent deletion |
+| Safety | File cleanup uses OS trash (`trash`); bin purges and some system actions are permanent |
 | Rules | Per-platform knowledge base of cache and data locations |
 | UI | React and TypeScript, Tauri 2 WebView |
 | Updates | `tauri-plugin-updater` with signed GitHub release artifacts |

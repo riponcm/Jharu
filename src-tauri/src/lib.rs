@@ -5,6 +5,7 @@ mod bin;
 mod autocare;
 mod browsers;
 mod cleaning;
+mod clean_guard;
 mod codesign;
 mod deep;
 mod desktop;
@@ -48,6 +49,7 @@ async fn scan_system() -> Result<scanner::ScanResult, String> {
 struct CleanOutcome {
     freed_bytes: u64,
     errors: Vec<String>,
+    moved_paths: Vec<String>,
 }
 
 /// Moves paths to the OS trash / recycle bin — never a permanent delete.
@@ -57,17 +59,28 @@ async fn clean_paths(paths: Vec<String>, source: Option<String>) -> Result<Clean
         let _busy = autocare::activity();
         let mut freed = 0u64;
         let mut errors = vec![];
+        let mut moved_paths = vec![];
         for p in paths {
             let path = std::path::PathBuf::from(&p);
             if !path.exists() {
                 continue;
             }
+            if let Err(e) = clean_guard::check(&path) {
+                errors.push(format!("{p}: {e}"));
+                continue;
+            }
             // Only what deleting really releases: hard-linked files that live
             // on elsewhere (uv packages in virtualenvs) are not freed.
             let size = crate::usage::reclaimable(&path);
-            match trash::delete(&path) {
+            // Check after sizing: a large folder can take minutes to measure.
+            if let Err(e) = clean_guard::check(&path) {
+                errors.push(format!("{p}: {e}"));
+                continue;
+            }
+            match crate::trashlog::to_bin(&[&path]) {
                 Ok(()) => {
                     freed += size;
+                    moved_paths.push(p.clone());
                     crate::trashlog::record(&path, size, source.as_deref().unwrap_or("Jharu"));
                 }
                 // Windows reports a file held open by another program only as
@@ -78,7 +91,7 @@ async fn clean_paths(paths: Vec<String>, source: Option<String>) -> Result<Clean
                 Err(e) => errors.push(format!("{p}: {e}")),
             }
         }
-        CleanOutcome { freed_bytes: freed, errors }
+        CleanOutcome { freed_bytes: freed, errors, moved_paths }
     })
     .await
     .map_err(|e| e.to_string())
