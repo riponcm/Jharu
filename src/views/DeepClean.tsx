@@ -1,36 +1,20 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { formatBytes, isWindows } from "../format";
+import { useTranslation } from "react-i18next";
+import { formatBytes, formatNumber } from "../format";
+import { PLATFORM_CONTEXT, translateBackendText } from "../i18n";
 import ConfirmClean from "../components/ConfirmClean";
 import Treemap from "../components/Treemap";
-import type { CleanOutcome, DeepEntry, Verdict } from "../types";
-
-const KIND_LABEL: Record<DeepEntry["kind"], string> = {
-  system: "System",
-  applications: "Apps",
-  user_data: "Your files",
-  app_data: "App data",
-  dev: "Dev / config",
-  other: "Other",
-};
+import { verdictLabel } from "../components/deepVerdict";
+import type { CleanOutcome, DeepEntry } from "../types";
 
 const ROOT = "__root__";
 
-function verdictLabel(v: Verdict): string {
-  if (v.basis === "unknown") return "Unknown — look inside";
-  if (v.safety === "safe") return "Safe to remove";
-  if (v.safety === "caution") return "Remove with care";
-  return "Review first";
-}
-
-const BASIS_HINT: Record<Verdict["basis"], string> = {
-  known: "Jharu knows this location.",
-  detected: "Judged from what the folder contains.",
-  unknown: "Jharu does not recognise this folder.",
-};
+const kindKey = (kind: DeepEntry["kind"]) => (kind === "other" ? "misc" : kind);
 
 export default function DeepClean({ onRecovered }: { onRecovered: (bytes: number) => void }) {
+  const { t } = useTranslation();
   const [crumbs, setCrumbs] = useState<string[]>([]);
   const [entries, setEntries] = useState<DeepEntry[]>([]);
   const [scanning, setScanning] = useState(false);
@@ -120,6 +104,7 @@ export default function DeepClean({ onRecovered }: { onRecovered: (bytes: number
   const unreadable = entries.filter((e) => e.unreadable > 0);
   const maxSize = entries.length ? Math.max(...entries.map((e) => e.size_bytes)) : 1;
   const totalSize = entries.reduce((a, e) => a + e.size_bytes, 0);
+  const nonVirtualCount = entries.filter((e) => !e.is_virtual).length;
 
   return (
     <>
@@ -127,7 +112,10 @@ export default function DeepClean({ onRecovered }: { onRecovered: (bytes: number
         <ConfirmClean
           request={{
             kind: confirming.kind === "user_data" ? "userfile" : "cache",
-            title: `Move ${confirming.name} to the Trash?`,
+            title: t("deep_clean.confirm_title", {
+              context: PLATFORM_CONTEXT,
+              name: confirming.name,
+            }),
             items: [confirming.path],
             bytes: confirming.size_bytes,
             risky: confirming.verdict ? confirming.verdict.safety !== "safe" : true,
@@ -139,25 +127,27 @@ export default function DeepClean({ onRecovered }: { onRecovered: (bytes: number
 
       <div className="view-head">
         <div>
-          <h2 className="view-title">Deep clean</h2>
-          <p className="view-sub">
-            Full-disk analysis — see what every folder actually holds
-          </p>
+          <h2 className="view-title">{t("deep_clean.title")}</h2>
+          <p className="view-sub">{t("deep_clean.sub")}</p>
         </div>
         <button className="btn" onClick={() => scan(currentPath, true)} disabled={scanning}>
-          {scanning ? "Scanning…" : "Rescan"}
+          {scanning ? t("deep_clean.scanning") : t("deep_clean.rescan")}
         </button>
       </div>
 
       {error && (
         <div className="banner-error">
           <span>{error}</span>
-          <button className="btn-ghost" onClick={() => setError(null)}>Dismiss</button>
+          <button className="btn-ghost" onClick={() => setError(null)}>
+            {t("deep_clean.dismiss")}
+          </button>
         </div>
       )}
 
       <div className="crumbs">
-        <button className="crumb" onClick={() => jumpTo(-1)}>This computer</button>
+        <button className="crumb" onClick={() => jumpTo(-1)}>
+          {t("deep_clean.this_computer")}
+        </button>
         {crumbs.map((c, i) => (
           <span key={c}>
             <span className="crumb-sep">/</span>
@@ -168,8 +158,12 @@ export default function DeepClean({ onRecovered }: { onRecovered: (bytes: number
         ))}
         <span className="crumb-total">
           {scanning
-            ? "Measuring…"
-            : `${formatBytes(totalSize)} in ${entries.filter((e) => !e.is_virtual).length} items`}
+            ? t("deep_clean.measuring")
+            : t("deep_clean.total_in_items", {
+                count: nonVirtualCount,
+                formatted: formatNumber(nonVirtualCount),
+                size: formatBytes(totalSize),
+              })}
         </span>
       </div>
 
@@ -180,28 +174,30 @@ export default function DeepClean({ onRecovered }: { onRecovered: (bytes: number
             aria-pressed={mode === "map"}
             onClick={() => setMode("map")}
           >
-            Map
+            {t("deep_clean.mode_map")}
           </button>
           <button
             className={`filter-tab ${mode === "list" ? "is-active" : ""}`}
             aria-pressed={mode === "list"}
             onClick={() => setMode("list")}
           >
-            List
+            {t("deep_clean.mode_list")}
           </button>
         </div>
         {mode === "list" && (
           <div className="legend" style={{ margin: 0 }}>
-            {[
-              ["kindfill-user_data", "Your files"],
-              ["kindfill-applications", "Apps"],
-              ["kindfill-app_data", "App data"],
-              ["kindfill-dev", "Dev / config"],
-              ["kindfill-system", "System"],
-            ].map(([cls, label]) => (
-              <span key={label} className="legend-item">
+            {(
+              [
+                ["kindfill-user_data", "user_data"],
+                ["kindfill-applications", "applications"],
+                ["kindfill-app_data", "app_data"],
+                ["kindfill-dev", "dev"],
+                ["kindfill-system", "system"],
+              ] as const
+            ).map(([cls, k]) => (
+              <span key={cls} className="legend-item">
                 <i className={`dot ${cls}`} />
-                {label}
+                {t(`deep_clean.kinds.${k}`)}
               </span>
             ))}
           </div>
@@ -212,28 +208,19 @@ export default function DeepClean({ onRecovered }: { onRecovered: (bytes: number
         <>
           {unreadable.length > 0 && !scanning && (
             <div className="banner-info">
-              Jharu could not read everything in {unreadable.length} folder
-              {unreadable.length === 1 ? "" : "s"}, so {unreadable.length === 1 ? "it is" : "they are"}{" "}
-              smaller on the map than on disk, or missing from it:{" "}
+              {t("deep_clean.unreadable_intro", { count: unreadable.length })}{" "}
               <strong>{unreadable.map((e) => e.name).join(", ")}</strong>.{" "}
-              {isWindows
-                ? "Run Jharu as an administrator to measure them."
-                : "Grant Full Disk Access in System Settings → Privacy and Security to measure them."}
+              {t("deep_clean.unreadable_fix", { context: PLATFORM_CONTEXT })}
             </div>
           )}
           {scanning && (
             <div className="map-scanning">
               <div className="spinner sm" />
-              <span className="view-sub">Measuring — blocks appear as each folder finishes…</span>
+              <span className="view-sub">{t("deep_clean.map_measuring")}</span>
             </div>
           )}
           <Treemap entries={entries} onOpen={navigate} />
-          <p className="footnote">
-            Each block is a folder, sized by what it holds and coloured by how safe it is to remove,
-            the same rating the List shows. Click a block (or Tab to it and press Enter) to go inside.
-            Hatched grey stands for items too small to draw — switch to List to see everything and to
-            clean.
-          </p>
+          <p className="footnote">{t("deep_clean.map_footnote")}</p>
         </>
       )}
 
@@ -246,7 +233,7 @@ export default function DeepClean({ onRecovered }: { onRecovered: (bytes: number
               className="deep-name"
               onClick={() => navigate(e)}
               disabled={!e.is_dir}
-              title={e.hint}
+              title={translateBackendText(e.hint)}
             >
               <span className="deep-icon">{e.is_dir ? "▸" : "·"}</span>
               {e.name}
@@ -254,41 +241,48 @@ export default function DeepClean({ onRecovered }: { onRecovered: (bytes: number
             {e.verdict ? (
               <span
                 className={`badge safety-${e.verdict.basis === "unknown" ? "caution" : e.verdict.safety}`}
-                title={`${BASIS_HINT[e.verdict.basis]} ${e.verdict.reasons.map((r) => r.text).join(" ")}`}
+                title={`${t(`deep_clean.basis.${e.verdict.basis}`)} ${e.verdict.reasons.map((r) => translateBackendText(r.text)).join(" ")}`}
               >
-                {verdictLabel(e.verdict)}
+                {verdictLabel(e.verdict.basis === "unknown" ? "unknown" : e.verdict.safety, t)}
               </span>
             ) : (
-              <span className={`badge kind-${e.kind}`}>{KIND_LABEL[e.kind]}</span>
+              <span className={`badge kind-${e.kind}`}>
+                {t(`deep_clean.kinds.${kindKey(e.kind)}`)}
+              </span>
             )}
-            {e.protected && !e.is_virtual && <span className="badge safety-risky">Protected</span>}
+            {e.protected && !e.is_virtual && (
+              <span className="badge safety-risky">{verdictLabel("protected", t)}</span>
+            )}
             {e.is_virtual && (
-              <span className="badge stale" title={e.hint}>
-                Needs admin to see
+              <span className="badge stale" title={translateBackendText(e.hint)}>
+                {t("deep_clean.needs_admin")}
               </span>
             )}
             {e.unreadable > 0 && (
               <span
                 className="badge stale"
-                title={`${e.unreadable.toLocaleString()} ${e.unreadable === 1 ? "item" : "items"} inside could not be read, so the size shown is less than the folder holds.`}
+                title={t("deep_clean.unreadable_tip", {
+                  count: e.unreadable,
+                  formatted: formatNumber(e.unreadable),
+                })}
               >
-                Partly unreadable
+                {t("deep_clean.partly_unreadable")}
               </span>
             )}
             {e.online_only_bytes >= 1e8 && (
               <span
                 className="badge cat-dev_cache"
-                title="Cloud files (OneDrive, iCloud) that are listed here but stored only online. They use no space on this disk and are not in the size shown."
+                title={t("deep_clean.online_only_tip")}
               >
-                +{formatBytes(e.online_only_bytes)} online-only
+                {t("deep_clean.online_only_badge", { size: formatBytes(e.online_only_bytes) })}
               </span>
             )}
             {e.shared_bytes >= 1e8 && (
               <span
                 className="badge stale"
-                title="Files here that are hard links to files already counted in another folder, so they take no extra space and are not in the size shown. Removing only this folder would not free them."
+                title={t("deep_clean.shared_tip")}
               >
-                +{formatBytes(e.shared_bytes)} shared
+                {t("deep_clean.shared_badge", { size: formatBytes(e.shared_bytes) })}
               </span>
             )}
             <div className="deep-bar">
@@ -299,26 +293,35 @@ export default function DeepClean({ onRecovered }: { onRecovered: (bytes: number
             </div>
             <span className="deep-size">{formatBytes(e.size_bytes)}</span>
             <span className="deep-files">
-              {e.is_virtual ? "" : `${e.file_count.toLocaleString()} files`}
+              {e.is_virtual
+                ? ""
+                : t("deep_clean.files", {
+                    count: e.file_count,
+                    formatted: formatNumber(e.file_count),
+                  })}
             </span>
             <div className="finding-actions">
               {!e.is_virtual && (
-                <button className="btn-ghost sm" onClick={() => reveal(e.path)}>Show</button>
+                <button className="btn-ghost sm" onClick={() => reveal(e.path)}>
+                  {t("deep_clean.show")}
+                </button>
               )}
               {!e.protected && (e.verdict?.clean_here ?? true) && (
-                <button className="btn-clean sm" onClick={() => setConfirming(e)}>Clean</button>
+                <button className="btn-clean sm" onClick={() => setConfirming(e)}>
+                  {t("deep_clean.clean")}
+                </button>
               )}
             </div>
           </div>
           {e.verdict && (
             <ul className="safety-reasons deep-why">
-              {e.verdict.what && <li className="deep-what">{e.verdict.what}</li>}
+              {e.verdict.what && <li className="deep-what">{translateBackendText(e.verdict.what)}</li>}
               {e.verdict.reasons.map((r) => (
                 <li key={r.text} className={`reason-${r.level}`}>
                   <span className="reason-mark" aria-hidden>
                     {r.level === "ok" ? "✓" : r.level === "warn" ? "!" : "✕"}
                   </span>
-                  {r.text}
+                  {translateBackendText(r.text)}
                 </li>
               ))}
             </ul>
@@ -328,18 +331,13 @@ export default function DeepClean({ onRecovered }: { onRecovered: (bytes: number
         {scanning && (
           <div className="deep-row scanning-row">
             <div className="spinner sm" />
-            <span className="view-sub">Measuring folders — large ones appear as they finish…</span>
+            <span className="view-sub">{t("deep_clean.list_measuring")}</span>
           </div>
         )}
       </div>
       )}
 
-      <p className="footnote">
-        System locations are protected and can never be cleaned from Jharu.{" "}
-        {isWindows
-          ? "If some folders show 0 B, they need administrator rights to read — run Jharu as an administrator to measure them."
-          : "If some folders show 0 B, grant Full Disk Access in System Settings → Privacy & Security."}
-      </p>
+      <p className="footnote">{t("deep_clean.footnote", { context: PLATFORM_CONTEXT })}</p>
     </>
   );
 }

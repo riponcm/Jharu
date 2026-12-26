@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { useTranslation } from "react-i18next";
 import "../styles/gadget-settings.css";
 
 type Mode = "bar" | "card";
@@ -11,6 +12,7 @@ interface Settings {
 
 /// The option that turns the floating gadget on or off. Off by default.
 export default function GadgetSettings() {
+  const { t } = useTranslation();
   const [s, setS] = useState<Settings | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -40,15 +42,11 @@ export default function GadgetSettings() {
       <label className="gs-main">
         <input type="checkbox" checked={s.enabled} onChange={(e) => apply({ ...s, enabled: e.target.checked })} />
         <span>
-          <strong>Floating gadget</strong>
-          <span className="gs-sub">
-            A small window that stays on top of others: CPU, memory, free space on the system drive and
-            when it runs out, the busiest programs, and one-click cleaning of safe caches. It reads a
-            few numbers every two seconds and never scans the disk in the background.
-          </span>
+          <strong>{t("about.gadget.title")}</strong>
+          <span className="gs-sub">{t("about.gadget.sub")}</span>
         </span>
       </label>
-      <div className="gs-modes" role="radiogroup" aria-label="Gadget size">
+      <div className="gs-modes" role="radiogroup" aria-label={t("about.gadget.size_label")}>
         {(["bar", "card"] as Mode[]).map((m) => (
           <button
             key={m}
@@ -58,10 +56,10 @@ export default function GadgetSettings() {
             disabled={!s.enabled}
             onClick={() => apply({ ...s, mode: m })}
           >
-            {m === "bar" ? "Slim bar" : "Card"}
+            {m === "bar" ? t("about.gadget.bar") : t("about.gadget.card")}
           </button>
         ))}
-        <span className="gs-sub">Drag it anywhere; it opens where you left it. ✕ on the gadget turns it off.</span>
+        <span className="gs-sub">{t("about.gadget.drag_hint")}</span>
       </div>
       {error && <p className="gs-error">{error}</p>}
     </div>

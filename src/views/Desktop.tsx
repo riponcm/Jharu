@@ -1,13 +1,18 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { formatBytes } from "../format";
+import { useTranslation } from "react-i18next";
+import { formatBytes, formatNumber } from "../format";
+import { PLATFORM_CONTEXT } from "../i18n";
 import ConfirmClean from "../components/ConfirmClean";
 import type { CleanOutcome, DesktopReport, MoveOutcome } from "../types";
 
 type AgeFilter = "all" | "30" | "90";
 type TypeFilter = "all" | "screenshots" | "other";
 
+const ARCHIVE_TOKEN = "\u0000";
+
 export default function Desktop({ onRecovered }: { onRecovered: (bytes: number) => void }) {
+  const { t } = useTranslation();
   const [report, setReport] = useState<DesktopReport | null>(null);
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -66,7 +71,11 @@ export default function Desktop({ onRecovered }: { onRecovered: (bytes: number) 
       });
       if (outcome.errors.length) setError(outcome.errors.join("; "));
       setNotice(
-        `Moved ${outcome.moved} file(s) — ${formatBytes(outcome.moved_bytes)} — to ${report.suggested_archive}`
+        t("desktop.moved_notice", {
+          count: outcome.moved,
+          size: formatBytes(outcome.moved_bytes),
+          destination: report.suggested_archive,
+        }),
       );
       await scan();
     } catch (e) {
@@ -91,13 +100,23 @@ export default function Desktop({ onRecovered }: { onRecovered: (bytes: number) 
     }
   };
 
+  const [bannerBefore, bannerAfter] = report
+    ? t("desktop.info_banner", {
+        context: PLATFORM_CONTEXT,
+        archive: ARCHIVE_TOKEN,
+      }).split(ARCHIVE_TOKEN)
+    : ["", ""];
+
   return (
     <>
       {confirmTrash && (
         <ConfirmClean
           request={{
             kind: "userfile",
-            title: `Move ${selectedItems.length} file${selectedItems.length === 1 ? "" : "s"} to the Trash?`,
+            title: t("desktop.confirm_title", {
+              context: PLATFORM_CONTEXT,
+              count: selectedItems.length,
+            }),
             items: selectedItems.map((i) => i.name),
             bytes: selectedBytes,
             risky: selectedItems.some((i) => !i.is_screenshot),
@@ -110,56 +129,59 @@ export default function Desktop({ onRecovered }: { onRecovered: (bytes: number) 
 
       <div className="view-head">
         <div>
-          <h2 className="view-title">Desktop</h2>
-          <p className="view-sub">Screenshots and clutter piling up on your desktop</p>
+          <h2 className="view-title">{t("desktop.title")}</h2>
+          <p className="view-sub">{t("desktop.sub")}</p>
         </div>
         <button className="btn" onClick={scan} disabled={scanning}>
-          {scanning ? "Scanning…" : "Rescan"}
+          {scanning ? t("desktop.scanning") : t("desktop.rescan")}
         </button>
       </div>
 
       {error && (
         <div className="banner-error">
           <span>{error}</span>
-          <button className="btn-ghost" onClick={() => setError(null)}>Dismiss</button>
+          <button className="btn-ghost" onClick={() => setError(null)}>{t("desktop.dismiss")}</button>
         </div>
       )}
       {notice && (
         <div className="banner-info">
           <span>{notice}</span>{" "}
-          <button className="btn-ghost" onClick={() => setNotice(null)}>Dismiss</button>
+          <button className="btn-ghost" onClick={() => setNotice(null)}>{t("desktop.dismiss")}</button>
         </div>
       )}
 
       {scanning && !report && (
-        <div className="empty-state"><div className="spinner" /><p>Reading your desktop…</p></div>
+        <div className="empty-state">
+          <div className="spinner" />
+          <p>{t("desktop.scanning_empty")}</p>
+        </div>
       )}
 
       {report && (
         <>
           <section className="metrics">
             <div className="metric accent">
-              <span className="metric-label">Screenshots</span>
+              <span className="metric-label">{t("desktop.metrics.screenshots")}</span>
               <span className="metric-value">{formatBytes(report.screenshot_bytes)}</span>
             </div>
             <div className="metric">
-              <span className="metric-label">Screenshot files</span>
-              <span className="metric-value">{report.screenshot_count}</span>
+              <span className="metric-label">{t("desktop.metrics.screenshot_files")}</span>
+              <span className="metric-value">{formatNumber(report.screenshot_count)}</span>
             </div>
             <div className="metric">
-              <span className="metric-label">Everything on desktop</span>
+              <span className="metric-label">{t("desktop.metrics.total")}</span>
               <span className="metric-value">{formatBytes(report.total_bytes)}</span>
             </div>
             <div className="metric">
-              <span className="metric-label">Items</span>
-              <span className="metric-value">{report.file_count}</span>
+              <span className="metric-label">{t("desktop.metrics.items")}</span>
+              <span className="metric-value">{formatNumber(report.file_count)}</span>
             </div>
           </section>
 
           <div className="banner-info">
-            Screenshots are your own files, so archiving is the default — they move to
-            <code className="inline-path"> {report.suggested_archive}</code> where you can still find
-            them. Trashing is available when you are sure.
+            {bannerBefore}
+            <code className="inline-path">{report.suggested_archive}</code>
+            {bannerAfter}
           </div>
 
           <div className="filter-row">
@@ -168,19 +190,19 @@ export default function Desktop({ onRecovered }: { onRecovered: (bytes: number) 
                 className={`filter-tab ${type === "screenshots" ? "is-active" : ""}`}
                 onClick={() => setType("screenshots")}
               >
-                Screenshots ({report.screenshot_count})
+                {t("desktop.filters.screenshots", { count: report.screenshot_count })}
               </button>
               <button
                 className={`filter-tab ${type === "other" ? "is-active" : ""}`}
                 onClick={() => setType("other")}
               >
-                Other files ({otherCount})
+                {t("desktop.filters.misc", { count: otherCount })}
               </button>
               <button
                 className={`filter-tab ${type === "all" ? "is-active" : ""}`}
                 onClick={() => setType("all")}
               >
-                All ({report.file_count})
+                {t("desktop.filters.all", { count: report.file_count })}
               </button>
             </div>
             <div className="filter-tabs">
@@ -190,7 +212,9 @@ export default function Desktop({ onRecovered }: { onRecovered: (bytes: number) 
                   className={`filter-tab ${age === a ? "is-active" : ""}`}
                   onClick={() => setAge(a)}
                 >
-                  {a === "all" ? "Any age" : `Older than ${a}d`}
+                  {a === "all"
+                    ? t("desktop.age_filter.any")
+                    : t("desktop.age_filter.older_than", { days: a })}
                 </button>
               ))}
             </div>
@@ -199,15 +223,17 @@ export default function Desktop({ onRecovered }: { onRecovered: (bytes: number) 
                 className="btn-ghost"
                 onClick={() => setSelected(new Set(shots.map((i) => i.path)))}
               >
-                Select all shown
+                {t("desktop.select_all_shown")}
               </button>
               {selected.size > 0 && (
                 <>
                   <button className="btn" onClick={archive} disabled={working}>
-                    {working ? "Working…" : `Archive ${selected.size} (${formatBytes(selectedBytes)})`}
+                    {working
+                      ? t("desktop.working")
+                      : t("desktop.archive_btn", { count: selected.size, size: formatBytes(selectedBytes) })}
                   </button>
                   <button className="btn-clean" onClick={() => setConfirmTrash(true)}>
-                    Trash
+                    {t("desktop.trash_btn", { context: PLATFORM_CONTEXT })}
                   </button>
                 </>
               )}
@@ -216,7 +242,7 @@ export default function Desktop({ onRecovered }: { onRecovered: (bytes: number) 
 
           <div className="findings">
             {shots.length === 0 && (
-              <div className="empty-state"><p>No screenshots in this view.</p></div>
+              <div className="empty-state"><p>{t("desktop.empty_view")}</p></div>
             )}
             {shots.map((i) => (
               <label key={i.path} className="model-row">
@@ -230,9 +256,9 @@ export default function Desktop({ onRecovered }: { onRecovered: (bytes: number) 
                   <span className="model-meta">
                     {i.age_days != null
                       ? i.age_days < 1
-                        ? "Today"
-                        : `${i.age_days} days old`
-                      : "Unknown date"}
+                        ? t("desktop.age.today")
+                        : t("desktop.age.days_old", { count: i.age_days })
+                      : t("desktop.age.unknown")}
                   </span>
                 </div>
                 <div className="finding-size">
@@ -245,7 +271,7 @@ export default function Desktop({ onRecovered }: { onRecovered: (bytes: number) 
                     invoke("reveal_path", { path: i.path }).catch(() => {});
                   }}
                 >
-                  Show
+                  {t("desktop.show")}
                 </button>
               </label>
             ))}

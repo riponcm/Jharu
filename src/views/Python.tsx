@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { formatBytes } from "../format";
+import { useTranslation } from "react-i18next";
+import { formatBytes, formatNumber } from "../format";
 import ConfirmClean from "../components/ConfirmClean";
 import type { CleanOutcome, PyEnv, PyReport } from "../types";
 
 export default function Python({ onRecovered }: { onRecovered: (bytes: number) => void }) {
+  const { t } = useTranslation();
   const [report, setReport] = useState<PyReport | null>(null);
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -49,7 +51,7 @@ export default function Python({ onRecovered }: { onRecovered: (bytes: number) =
         <ConfirmClean
           request={{
             kind: "environment",
-            title: `Remove the ${confirming.name} environment?`,
+            title: t("python.confirm_title", { name: confirming.name }),
             items: [confirming.path],
             bytes: confirming.size_bytes,
             risky: confirming.stale_days == null || confirming.stale_days < 90,
@@ -62,27 +64,25 @@ export default function Python({ onRecovered }: { onRecovered: (bytes: number) =
 
       <div className="view-head">
         <div>
-          <h2 className="view-title">Python environments</h2>
-          <p className="view-sub">
-            Where your virtualenvs and conda environments go, and what they duplicate
-          </p>
+          <h2 className="view-title">{t("python.title")}</h2>
+          <p className="view-sub">{t("python.sub")}</p>
         </div>
         <button className="btn" onClick={scan} disabled={scanning}>
-          {scanning ? "Scanning…" : "Rescan"}
+          {scanning ? t("python.scanning") : t("python.rescan")}
         </button>
       </div>
 
       {error && (
         <div className="banner-error">
           <span>{error}</span>
-          <button className="btn-ghost" onClick={() => setError(null)}>Dismiss</button>
+          <button className="btn-ghost" onClick={() => setError(null)}>{t("python.dismiss")}</button>
         </div>
       )}
 
       {scanning && !report && (
         <div className="empty-state">
           <div className="spinner" />
-          <p>Looking for environments and measuring their packages…</p>
+          <p>{t("python.scanning_empty")}</p>
         </div>
       )}
 
@@ -90,27 +90,27 @@ export default function Python({ onRecovered }: { onRecovered: (bytes: number) =
         <>
           <section className="metrics">
             <div className="metric">
-              <span className="metric-label">All environments</span>
+              <span className="metric-label">{t("python.metrics.all")}</span>
               <span className="metric-value">{formatBytes(report.total_bytes)}</span>
             </div>
             <div className="metric accent">
-              <span className="metric-label">Wasted on duplicates</span>
+              <span className="metric-label">{t("python.metrics.wasted")}</span>
               <span className="metric-value">{formatBytes(report.wasted_bytes)}</span>
             </div>
             <div className="metric">
-              <span className="metric-label">Environments</span>
-              <span className="metric-value">{report.envs.length}</span>
+              <span className="metric-label">{t("python.metrics.count")}</span>
+              <span className="metric-value">{formatNumber(report.envs.length)}</span>
             </div>
           </section>
 
           {report.duplicates.length > 0 && (
             <section>
-              <h2 className="section-title">Packages installed in more than one environment</h2>
+              <h2 className="section-title">{t("python.duplicates_title")}</h2>
               <div className="findings">
                 {report.duplicates.slice(0, 12).map((d) => (
                   <div key={d.name} className="dup-row">
                     <span className="finding-name">{d.name}</span>
-                    <span className="badge stale">{d.copies} copies</span>
+                    <span className="badge stale">{t("python.copies", { count: d.copies })}</span>
                     <div className="child-bar">
                       <div
                         className="child-fill"
@@ -122,25 +122,27 @@ export default function Python({ onRecovered }: { onRecovered: (bytes: number) =
                         }}
                       />
                     </div>
-                    <span className="child-size">{formatBytes(d.total_bytes)} total</span>
-                    <span className="dup-waste">{formatBytes(d.wasted_bytes)} duplicated</span>
+                    <span className="child-size">
+                      {t("python.dup_total", { size: formatBytes(d.total_bytes) })}
+                    </span>
+                    <span className="dup-waste">
+                      {t("python.dup_wasted", { size: formatBytes(d.wasted_bytes) })}
+                    </span>
                   </div>
                 ))}
               </div>
-              <p className="footnote">
-                Duplicated size is what you would save if each package existed only once. Removing an
-                environment you no longer use is the safe way to reclaim it.
-              </p>
+              <p className="footnote">{t("python.duplicates_footnote")}</p>
             </section>
           )}
 
           <section>
             <h2 className="section-title">
-              Environments <span className="count">{report.envs.length}</span>
+              {t("python.environments_section")}{" "}
+              <span className="count">{formatNumber(report.envs.length)}</span>
             </h2>
             <div className="findings">
               {report.envs.length === 0 && (
-                <div className="empty-state"><p>No Python environments found.</p></div>
+                <div className="empty-state"><p>{t("python.empty")}</p></div>
               )}
               {report.envs.map((env) => (
                 <div key={env.path} className="finding">
@@ -148,7 +150,7 @@ export default function Python({ onRecovered }: { onRecovered: (bytes: number) =
                     <button
                       className="expander"
                       onClick={() => setExpanded(expanded === env.path ? null : env.path)}
-                      aria-label="Toggle packages"
+                      aria-label={t("python.toggle_packages")}
                     >
                       {expanded === env.path ? "▾" : "▸"}
                     </button>
@@ -158,7 +160,9 @@ export default function Python({ onRecovered }: { onRecovered: (bytes: number) =
                         <span className="badge cat-dev_cache">{env.kind}</span>
                         {env.stale_days != null && env.stale_days > 90 && (
                           <span className="badge safety-caution">
-                            Untouched {Math.round(env.stale_days / 30)} mo
+                            {t("python.untouched_months", {
+                              count: Math.round(env.stale_days / 30),
+                            })}
                           </span>
                         )}
                       </div>
@@ -166,17 +170,22 @@ export default function Python({ onRecovered }: { onRecovered: (bytes: number) =
                     </div>
                     <div className="finding-size">
                       <span className="size">{formatBytes(env.size_bytes)}</span>
-                      <span className="files">{env.packages.length} packages</span>
+                      <span className="files">
+                        {t("python.packages", {
+                          count: env.packages.length,
+                          formatted: formatNumber(env.packages.length),
+                        })}
+                      </span>
                     </div>
                     <div className="finding-actions">
                       <button
                         className="btn-ghost"
                         onClick={() => invoke("reveal_path", { path: env.path }).catch(() => {})}
                       >
-                        Explore
+                        {t("python.explore")}
                       </button>
                       <button className="btn-clean" onClick={() => setConfirming(env)}>
-                        Remove
+                        {t("python.remove")}
                       </button>
                     </div>
                   </div>

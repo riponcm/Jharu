@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { useTranslation } from "react-i18next";
 import { isWindows } from "../format";
 import "../styles/titlebar.css";
 
@@ -31,6 +32,7 @@ function Icon({ d }: { d: string }) {
 /// lib.rs). It names the page and holds two shortcuts; navigation stays in
 /// the sidebar. Empty space drags the window, and a double click maximizes.
 export default function TitleBar({ title, onSettings }: { title: string; onSettings: () => void }) {
+  const { t } = useTranslation();
   const [maximized, setMaximized] = useState(false);
   const [gadget, setGadget] = useState<GadgetSettings | null>(null);
 
@@ -60,6 +62,9 @@ export default function TitleBar({ title, onSettings }: { title: string; onSetti
   };
 
   const win = getCurrentWindow();
+  const gadgetTitle = gadget?.enabled ? t("titlebar.hide_gadget") : t("titlebar.show_gadget");
+  const maxLabel = maximized ? t("titlebar.restore") : t("titlebar.maximize");
+
   return (
     <header className="titlebar" data-tauri-drag-region>
       <span className="tb-title" data-tauri-drag-region>
@@ -69,29 +74,45 @@ export default function TitleBar({ title, onSettings }: { title: string; onSetti
         <button
           className={`tb-icon ${gadget?.enabled ? "is-on" : ""}`}
           onClick={toggleGadget}
-          title={gadget?.enabled ? "Hide the floating gadget" : "Show the floating gadget"}
+          title={gadgetTitle}
+          aria-label={gadgetTitle}
           aria-pressed={gadget?.enabled ?? false}
         >
           <Icon d={PATHS.gadget} />
         </button>
-        <button className="tb-icon" onClick={onSettings} title="Settings and updates">
+        <button
+          className="tb-icon"
+          onClick={onSettings}
+          title={t("titlebar.settings")}
+          aria-label={t("titlebar.settings")}
+        >
           <Icon d={PATHS.settings} />
         </button>
       </span>
       {isWindows && (
         <span className="tb-controls">
-          <button className="tb-ctl" onClick={() => win.minimize()} aria-label="Minimize" title="Minimize">
+          <button
+            className="tb-ctl"
+            onClick={() => win.minimize()}
+            aria-label={t("titlebar.minimize")}
+            title={t("titlebar.minimize")}
+          >
             <Icon d={PATHS.minimize} />
           </button>
           <button
             className="tb-ctl"
             onClick={() => win.toggleMaximize()}
-            aria-label={maximized ? "Restore" : "Maximize"}
-            title={maximized ? "Restore" : "Maximize"}
+            aria-label={maxLabel}
+            title={maxLabel}
           >
             <Icon d={maximized ? PATHS.restore : PATHS.maximize} />
           </button>
-          <button className="tb-ctl is-close" onClick={() => win.close()} aria-label="Close" title="Close">
+          <button
+            className="tb-ctl is-close"
+            onClick={() => win.close()}
+            aria-label={t("titlebar.close")}
+            title={t("titlebar.close")}
+          >
             <Icon d={PATHS.close} />
           </button>
         </span>

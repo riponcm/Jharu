@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { formatBytes, isWindows } from "../format";
+import { useTranslation } from "react-i18next";
+import { formatBytes } from "../format";
+import { PLATFORM_CONTEXT, translateBackendText } from "../i18n";
 import type { Reason, Safety } from "../types";
 import "../styles/system-space.css";
 
@@ -82,9 +84,6 @@ interface Busy {
   stage: string;
 }
 
-const SAFETY_LABEL: Record<Safety, string> = { safe: "Safe", caution: "Caution", risky: "Risky" };
-const ADMIN_WORD = isWindows ? "Windows administrator" : "macOS administrator";
-
 /// Explanations quote commands in `backticks`; show those as code.
 function withCode(text: string) {
   return text.split("`").map((part, n) => (n % 2 ? <code key={n}>{part}</code> : part));
@@ -98,7 +97,7 @@ function Reasons({ reasons }: { reasons: Reason[] }) {
           <span className="reason-mark" aria-hidden>
             {r.level === "ok" ? "✓" : r.level === "warn" ? "!" : "✕"}
           </span>
-          {r.text}
+          {translateBackendText(r.text)}
         </li>
       ))}
     </ul>
@@ -106,6 +105,7 @@ function Reasons({ reasons }: { reasons: Reason[] }) {
 }
 
 export default function SystemSpace({ onRecovered }: { onRecovered: (bytes: number) => void }) {
+  const { t } = useTranslation();
   const [report, setReport] = useState<SpaceReport | null>(null);
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -139,7 +139,7 @@ export default function SystemSpace({ onRecovered }: { onRecovered: (bytes: numb
   const begin = (label: string, cancellable: boolean) => {
     const token = `ss:${Math.random()}`;
     activeToken.current = token;
-    setBusy({ token, label, cancellable, stage: "Starting…" });
+    setBusy({ token, label, cancellable, stage: t("system_space.starting") });
     setNotice(null);
     setError(null);
     return token;
@@ -158,7 +158,7 @@ export default function SystemSpace({ onRecovered }: { onRecovered: (bytes: numb
       if (r.admin_declined) {
         setNotice({
           tone: "info",
-          lines: ["You declined the permission prompt, so Jharu did not look. Nothing was changed."],
+          lines: [t("system_space.admin_declined_inspect")],
         });
       } else if (r.error) {
         setNotice({ tone: "error", lines: [r.error], output: r.output });
@@ -179,9 +179,9 @@ export default function SystemSpace({ onRecovered }: { onRecovered: (bytes: numb
       const r = await invoke<RunOutcome>("system_space_run", { actionId: action.id, token });
       const lines: string[] = [];
       if (r.admin_declined) lines.push(r.message);
-      else if (r.skipped) lines.push(`Skipped: ${r.skipped}`);
+      else if (r.skipped) lines.push(t("system_space.skipped_msg", { reason: r.skipped }));
       else if (r.cancelled) lines.push(r.message);
-      else if (r.ok) lines.push(r.message || "Done.");
+      else if (r.ok) lines.push(r.message || t("system_space.done"));
       lines.push(...r.errors);
       setNotice({ tone: r.ok || r.admin_declined || r.skipped || r.cancelled ? "info" : "error", lines, output: r.output });
       // Docker frees space inside its own disk image, not on the drive.
@@ -205,12 +205,11 @@ export default function SystemSpace({ onRecovered }: { onRecovered: (bytes: numb
       {confirming && (
         <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={() => setConfirming(null)}>
           <div className="modal ss-modal" onClick={(e) => e.stopPropagation()}>
-            <h3 className="modal-title">{confirming.action.label}?</h3>
+            <h3 className="modal-title">{t("system_space.modal.title", { label: confirming.action.label })}</h3>
             <p className="modal-body">{confirming.action.cost}</p>
             {confirming.action.permanent ? (
               <p className="modal-warn">
-                This cannot be undone. It does not go to the {isWindows ? "Recycle Bin" : "Trash"}, and
-                there is no command that brings it back.
+                {t("system_space.modal.permanent", { context: PLATFORM_CONTEXT })}
               </p>
             ) : (
               confirming.action.undo && (
@@ -221,13 +220,12 @@ export default function SystemSpace({ onRecovered }: { onRecovered: (bytes: numb
             )}
             {confirming.action.admin && (
               <p className="modal-body">
-                {isWindows ? "Windows" : "macOS"} will ask for {ADMIN_WORD} permission. Jharu itself keeps
-                running without it, and only this one command is run with it.
+                {t("system_space.modal.admin", { context: PLATFORM_CONTEXT })}
               </p>
             )}
             {confirming.action.slow && (
               <p className="modal-body">
-                This takes a while. Keep the computer on until it finishes; you can use Jharu meanwhile.
+                {t("system_space.modal.slow")}
               </p>
             )}
             <div className="modal-items">
@@ -237,26 +235,30 @@ export default function SystemSpace({ onRecovered }: { onRecovered: (bytes: numb
             </div>
             {confirming.action.est_bytes != null && (
               <div className="modal-total">
-                <span>{confirming.action.est_note ? "Expected (estimate)" : "Space freed"}</span>
+                <span>
+                  {confirming.action.est_note
+                    ? t("system_space.modal.expected_estimate")
+                    : t("system_space.modal.space_freed")}
+                </span>
                 <strong>{formatBytes(confirming.action.est_bytes)}</strong>
               </div>
             )}
             {confirming.action.safety === "risky" && (
               <label className="ss-understand">
                 <input type="checkbox" checked={understood} onChange={(e) => setUnderstood(e.target.checked)} />
-                I understand what I lose and that Jharu rates this as risky.
+                {t("system_space.modal.understand_risky")}
               </label>
             )}
             <div className="modal-actions">
               <button className="btn" onClick={() => setConfirming(null)}>
-                No, keep it
+                {t("system_space.modal.cancel")}
               </button>
               <button
                 className="btn-danger"
                 disabled={confirming.action.safety === "risky" && !understood}
                 onClick={() => run(confirming.item, confirming.action)}
               >
-                Yes, run it
+                {t("system_space.modal.confirm")}
               </button>
             </div>
           </div>
@@ -265,21 +267,18 @@ export default function SystemSpace({ onRecovered }: { onRecovered: (bytes: numb
 
       <div className="view-head">
         <div>
-          <h2 className="view-title">System space</h2>
-          <p className="view-sub">
-            Large things the system keeps that are not ordinary files:{" "}
-            {isWindows ? "hibernation, restore points, snapshots, Docker" : "local snapshots, the sleep image, Docker"}
-          </p>
+          <h2 className="view-title">{t("system_space.title")}</h2>
+          <p className="view-sub">{t("system_space.sub", { context: PLATFORM_CONTEXT })}</p>
         </div>
         <button className="btn" onClick={scan} disabled={scanning || working}>
-          {scanning ? "Scanning…" : "Rescan"}
+          {scanning ? t("system_space.scanning") : t("system_space.rescan")}
         </button>
       </div>
 
       {error && (
         <div className="banner-error">
           <span>{error}</span>
-          <button className="btn-ghost" onClick={() => setError(null)}>Dismiss</button>
+          <button className="btn-ghost" onClick={() => setError(null)}>{t("system_space.dismiss")}</button>
         </div>
       )}
 
@@ -291,7 +290,7 @@ export default function SystemSpace({ onRecovered }: { onRecovered: (bytes: numb
             </span>
             {busy.cancellable && (
               <button className="btn-ghost sm" onClick={cancel}>
-                Cancel
+                {t("system_space.cancel")}
               </button>
             )}
           </div>
@@ -300,8 +299,8 @@ export default function SystemSpace({ onRecovered }: { onRecovered: (bytes: numb
           </div>
           <p className="model-meta">
             {busy.cancellable
-              ? "Cancel stops waiting for the command; Docker may finish what it had started."
-              : "System commands are not interrupted half way. You can keep using Jharu meanwhile."}
+              ? t("system_space.busy_cancellable")
+              : t("system_space.busy_non_cancellable")}
           </p>
         </div>
       )}
@@ -314,34 +313,32 @@ export default function SystemSpace({ onRecovered }: { onRecovered: (bytes: numb
             ))}
             {notice.output && (
               <details>
-                <summary>Command output</summary>
+                <summary>{t("system_space.command_output")}</summary>
                 <pre className="ss-output">{notice.output}</pre>
               </details>
             )}
           </div>
-          <button className="btn-ghost" onClick={() => setNotice(null)}>Dismiss</button>
+          <button className="btn-ghost" onClick={() => setNotice(null)}>{t("system_space.dismiss")}</button>
         </div>
       )}
 
       {scanning && !report && (
         <div className="empty-state">
           <div className="spinner" />
-          <p>Reading file sizes and asking the system what it keeps…</p>
+          <p>{t("system_space.scanning_empty")}</p>
         </div>
       )}
 
       {report && (
         <>
           <div className="banner-info">
-            None of this can go to the {isWindows ? "Recycle Bin" : "Trash"}, so every action says
-            what it costs, whether it can be undone, and shows the exact command Jharu will run. Looking
-            changes nothing; Jharu checks again right before it acts and skips anything that changed.
-            {report.is_admin && " Jharu is running as administrator."}
+            {t("system_space.info_banner", { context: PLATFORM_CONTEXT })}
+            {report.is_admin && ` ${t("system_space.running_as_admin")}`}
           </div>
 
           {report.items.length === 0 && (
             <div className="empty-state">
-              <p>Nothing to show on this system.</p>
+              <p>{t("system_space.empty")}</p>
             </div>
           )}
 
@@ -351,7 +348,7 @@ export default function SystemSpace({ onRecovered }: { onRecovered: (bytes: numb
                 <div className="ss-head-main">
                   <h3 className="ss-title">
                     {item.title}
-                    {item.info_only && <span className="badge stale">Information only</span>}
+                    {item.info_only && <span className="badge stale">{t("system_space.info_only")}</span>}
                   </h3>
                   <p className="ss-summary">{item.summary}</p>
                 </div>
@@ -381,12 +378,13 @@ export default function SystemSpace({ onRecovered }: { onRecovered: (bytes: numb
                   <div>
                     <code className="ss-command">{item.inspect.command}</code>
                     <p className="model-meta">
-                      Read-only.{item.inspect.admin && ` Asks for ${ADMIN_WORD} permission.`}
-                      {item.inspect.slow && " Takes a minute or two."}
+                      {t("system_space.read_only")}
+                      {item.inspect.admin && ` ${t("system_space.asks_admin", { context: PLATFORM_CONTEXT })}`}
+                      {item.inspect.slow && ` ${t("system_space.takes_a_minute")}`}
                     </p>
                   </div>
                   <button className="btn" disabled={working} onClick={() => inspect(item)}>
-                    {item.inspect.done ? "Check again" : item.inspect.label}
+                    {item.inspect.done ? t("system_space.check_again") : item.inspect.label}
                   </button>
                 </div>
               )}
@@ -396,9 +394,11 @@ export default function SystemSpace({ onRecovered }: { onRecovered: (bytes: numb
                   <div className="ss-action-head">
                     <div className="finding-title">
                       <span className="finding-name">{a.label}</span>
-                      <span className={`badge safety-${a.safety}`}>{SAFETY_LABEL[a.safety]}</span>
-                      {a.admin && <span className="badge stale">Needs administrator</span>}
-                      <span className="badge stale">{a.permanent ? "Cannot be undone" : "Reversible"}</span>
+                      <span className={`badge safety-${a.safety}`}>{t(`system_space.safety.${a.safety}`)}</span>
+                      {a.admin && <span className="badge stale">{t("system_space.needs_admin")}</span>}
+                      <span className="badge stale">
+                        {a.permanent ? t("system_space.cannot_undo") : t("system_space.reversible")}
+                      </span>
                     </div>
                     <div className="ss-action-run">
                       {a.est_bytes != null && (
@@ -416,12 +416,12 @@ export default function SystemSpace({ onRecovered }: { onRecovered: (bytes: numb
                           setConfirming({ item, action: a });
                         }}
                       >
-                        Run…
+                        {t("system_space.run_btn")}
                       </button>
                     </div>
                   </div>
                   <p className="ss-cost">
-                    <strong>Costs:</strong> {a.cost}
+                    <strong>{t("system_space.costs_label")}</strong> {a.cost}
                   </p>
                   {!a.enabled && a.disabled_reason && <p className="model-meta">{a.disabled_reason}</p>}
                   <Reasons reasons={a.reasons} />
@@ -430,7 +430,7 @@ export default function SystemSpace({ onRecovered }: { onRecovered: (bytes: numb
                       <code key={c} className="ss-command">{c}</code>
                     ))}
                   </div>
-                  {a.undo && <p className="model-meta">Undo: {withCode(a.undo)}</p>}
+                  {a.undo && <p className="model-meta">{t("system_space.undo_label")} {withCode(a.undo)}</p>}
                   {a.est_note && <p className="model-meta">{a.est_note}</p>}
                 </div>
               ))}
@@ -438,9 +438,7 @@ export default function SystemSpace({ onRecovered }: { onRecovered: (bytes: numb
           ))}
 
           <p className="footnote">
-            {isWindows
-              ? "Page file and sleep image are listed for information only: Jharu never changes them. Windows reports its tools' results in the system language; where Jharu cannot read a figure it says so and shows the tool's own output."
-              : "The sleep image is listed for information only: Jharu never changes it. Where Jharu cannot read a figure from a system tool it says so and shows the tool's own output."}
+            {t("system_space.footnote", { context: PLATFORM_CONTEXT })}
           </p>
         </>
       )}

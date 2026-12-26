@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { useTranslation } from "react-i18next";
 import { formatBytes, isMac, isWindows } from "../format";
+import { PLATFORM_CONTEXT, translateBackendText } from "../i18n";
 import "./gadget.css";
 
 type Mode = "bar" | "card";
@@ -56,24 +58,23 @@ type CleanState =
   | { phase: "done"; run: CleanRun }
   | { phase: "error"; message: string };
 
-const BIN = isWindows ? "Recycle Bin" : "Trash";
 const REFRESH_MS = 2000;
 
 const pct = (used: number, total: number) => (total > 0 ? Math.round((used / total) * 100) : 0);
 
-function untilFull(days: number | null): string | null {
-  if (days === null) return null;
-  if (days < 1) return "full today";
-  if (days < 14) return `full in ${days} d`;
-  if (days < 60) return `full in ${Math.round(days / 7)} wk`;
-  return `full in ${Math.round(days / 30)} mo`;
-}
-
 /// Free space shown in a ring's centre: "84G", "512M".
-function shortFree(bytes: number): string {
+function shortFree(bytes: number, locale: string): string {
   const unit = isWindows ? 1024 : 1000;
   const g = bytes / unit ** 3;
-  return g >= 10 ? `${Math.round(g)}G` : g >= 1 ? `${g.toFixed(1)}G` : `${Math.round(bytes / unit ** 2)}M`;
+  if (g >= 10) return `${Math.round(g)}G`;
+  if (g >= 1) {
+    const num = new Intl.NumberFormat(locale, {
+      minimumFractionDigits: 1,
+      maximumFractionDigits: 1,
+    }).format(g);
+    return `${num}G`;
+  }
+  return `${Math.round(bytes / unit ** 2)}M`;
 }
 
 /// A ring gauge. `tone` picks the accent; past 90 % every ring turns red.
@@ -130,10 +131,22 @@ function dragFrom(e: React.MouseEvent) {
 }
 
 export default function Gadget() {
+  const { t, i18n } = useTranslation();
   const [mode, setMode] = useState<Mode>("bar");
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [clean, setClean] = useState<CleanState>({ phase: "idle" });
   const box = useRef<HTMLDivElement>(null);
+
+  const untilFull = useCallback(
+    (days: number | null): string | null => {
+      if (days === null) return null;
+      if (days < 1) return t("gadget.full_today");
+      if (days < 14) return t("gadget.full_days", { count: days });
+      if (days < 60) return t("gadget.full_weeks", { count: Math.round(days / 7) });
+      return t("gadget.full_months", { count: Math.round(days / 30) });
+    },
+    [t],
+  );
 
   useEffect(() => {
     invoke<Settings>("gadget_get").then((s) => setMode(s.mode)).catch(() => {});
@@ -156,7 +169,7 @@ export default function Gadget() {
   }, []);
 
   // The window takes exactly the size of what it shows, so the rounded
-  // corners sit on its edges and nothing is cut off as text changes.
+  // corners sit on its edges and nothing is cut off as text or language changes.
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
@@ -177,15 +190,15 @@ export default function Gadget() {
     fit();
     const ro = new ResizeObserver(fit);
     ro.observe(el);
-    // With a fixed width the box no longer resizes when its text changes,
-    // so on macOS changes inside it are watched as well.
+    // Watch text mutations on all platforms so live language changes resize
+    // the gadget immediately even when container width is constrained.
     const mo = new MutationObserver(fit);
-    if (isMac) mo.observe(el, { subtree: true, childList: true, characterData: true });
+    mo.observe(el, { subtree: true, childList: true, characterData: true });
     return () => {
       ro.disconnect();
       mo.disconnect();
     };
-  }, [mode]);
+  }, [mode, i18n.resolvedLanguage]);
 
   const switchTo = (m: Mode) => {
     setMode(m);
@@ -215,34 +228,35 @@ export default function Gadget() {
   const d = snap?.drive ?? null;
   const diskUsed = d ? pct(d.total - d.free, d.total) : 0;
   const full = d ? untilFull(d.days_until_full) : null;
+  const activeLocale = i18n.resolvedLanguage || "en";
 
   if (mode === "bar") {
     return (
       <div ref={box} className="g-shell g-bar" onMouseDown={dragFrom}>
         <span className="g-stat">
           <Ring value={cpu} size={24} stroke={3} tone="cpu" />
-          <span className="g-k">CPU</span>
+          <span className="g-k">{t("gadget.cpu")}</span>
           <span className="g-v">{cpu}%</span>
         </span>
         <span className="g-stat">
           <Ring value={mem} size={24} stroke={3} tone="mem" />
-          <span className="g-k">RAM</span>
+          <span className="g-k">{t("gadget.ram")}</span>
           <span className="g-v">{mem}%</span>
         </span>
         {d && (
           <>
             <span className="g-divider" />
-            <span className="g-stat" title={d.forecast}>
+            <span className="g-stat" title={translateBackendText(d.forecast)}>
               <span className="g-k">{d.mount}</span>
               <span className={`g-v ${diskUsed >= 90 ? "is-high" : ""}`}>{formatBytes(d.free)}</span>
-              <span className="g-k">{full ?? "free"}</span>
+              <span className="g-k">{full ?? t("gadget.free")}</span>
             </span>
           </>
         )}
         <span className="g-actions">
-          <IconButton name="open" label="Open Jharu" onClick={openMain} />
-          <IconButton name="down" label="Show more" onClick={() => switchTo("card")} />
-          <IconButton name="close" label="Turn the gadget off" onClick={turnOff} />
+          <IconButton name="open" label={t("gadget.open_jharu")} onClick={openMain} />
+          <IconButton name="down" label={t("gadget.show_more")} onClick={() => switchTo("card")} />
+          <IconButton name="close" label={t("gadget.turn_off")} onClick={turnOff} />
         </span>
       </div>
     );
@@ -252,83 +266,106 @@ export default function Gadget() {
     <div ref={box} className="g-shell g-card">
       <div className="g-head" onMouseDown={dragFrom}>
         <span className="g-title">Jharu</span>
-        <span className="g-k">{snap ? `${snap.processes} processes` : "reading…"}</span>
+        <span className="g-k">
+          {snap ? t("gadget.processes", { count: snap.processes }) : t("gadget.reading")}
+        </span>
         <span className="g-actions">
-          <IconButton name="open" label="Open Jharu" onClick={openMain} />
-          <IconButton name="up" label="Make it a bar" onClick={() => switchTo("bar")} />
-          <IconButton name="close" label="Turn the gadget off" onClick={turnOff} />
+          <IconButton name="open" label={t("gadget.open_jharu")} onClick={openMain} />
+          <IconButton name="up" label={t("gadget.make_bar")} onClick={() => switchTo("bar")} />
+          <IconButton name="close" label={t("gadget.turn_off")} onClick={turnOff} />
         </span>
       </div>
 
       <div className="g-rings" onMouseDown={dragFrom}>
         <div className="g-gauge">
           <Ring value={cpu} size={60} stroke={5} tone="cpu" label={`${cpu}%`} />
-          <span className="g-k">CPU</span>
+          <span className="g-k">{t("gadget.cpu")}</span>
         </div>
-        <div className="g-gauge" title={`${formatBytes(snap?.memory_used ?? 0)} of ${formatBytes(snap?.memory_total ?? 0)}`}>
+        <div
+          className="g-gauge"
+          title={t("gadget.mem_of_total", {
+            used: formatBytes(snap?.memory_used ?? 0),
+            total: formatBytes(snap?.memory_total ?? 0),
+          })}
+        >
           <Ring value={mem} size={60} stroke={5} tone="mem" label={`${mem}%`} />
-          <span className="g-k">Memory</span>
+          <span className="g-k">{t("gadget.memory")}</span>
         </div>
         {d && (
-          <div className="g-gauge" title={`${formatBytes(d.free)} free of ${formatBytes(d.total)}`}>
-            <Ring value={diskUsed} size={60} stroke={5} tone="disk" label={shortFree(d.free)} />
-            <span className="g-k">{d.mount} free</span>
+          <div
+            className="g-gauge"
+            title={t("gadget.free_of_total", {
+              free: formatBytes(d.free),
+              total: formatBytes(d.total),
+            })}
+          >
+            <Ring value={diskUsed} size={60} stroke={5} tone="disk" label={shortFree(d.free, activeLocale)} />
+            <span className="g-k">{t("gadget.mount_free", { mount: d.mount })}</span>
           </div>
         )}
       </div>
-      {d && <p className="g-note">{d.forecast}</p>}
+      {d && <p className="g-note">{translateBackendText(d.forecast)}</p>}
 
-      <div className="g-section">Busiest now</div>
+      <div className="g-section">{t("gadget.busiest_now")}</div>
       <ul className="g-top">
         {(snap?.top ?? []).map((p) => (
           <li key={p.name}>
-            <span className="g-name" title={p.processes > 1 ? `${p.processes} processes` : undefined}>
+            <span className="g-name" title={p.processes > 1 ? t("gadget.processes", { count: p.processes }) : undefined}>
               {p.name}
             </span>
             <span className="g-v">{p.cpu.toFixed(0)}%</span>
             <span className="g-k g-mem">{formatBytes(p.memory)}</span>
           </li>
         ))}
-        {snap && snap.top.length === 0 && <li className="g-k">Nothing busy right now.</li>}
+        {snap && snap.top.length === 0 && <li className="g-k">{t("gadget.nothing_busy")}</li>}
       </ul>
 
       <div className="g-clean">
         {clean.phase === "idle" && (
           <button className="g-btn is-accent" onClick={findSafe}>
-            Clean safe caches
+            {t("gadget.clean_safe")}
           </button>
         )}
-        {clean.phase === "looking" && <span className="g-k">Looking for caches that are safe to clear…</span>}
+        {clean.phase === "looking" && <span className="g-k">{t("gadget.looking")}</span>}
         {clean.phase === "confirm" &&
           (clean.run.removed.length === 0 ? (
             <span className="g-k">
-              Nothing is safe to clear right now
-              {clean.run.skipped.length > 0 && ` (${clean.run.skipped.length} caches checked; Space history says why)`}.{" "}
+              {t("gadget.nothing_safe")}
+              {clean.run.skipped.length > 0 &&
+                t("gadget.checked_note", { count: clean.run.skipped.length })}
+              .{" "}
               <button className="g-link" onClick={() => setClean({ phase: "idle" })}>
-                OK
+                {t("gadget.ok")}
               </button>
             </span>
           ) : (
             <span className="g-confirm">
               <span>
-                {clean.run.removed.length} {clean.run.removed.length === 1 ? "cache" : "caches"},{" "}
-                {formatBytes(clean.run.freed_bytes)} to the {BIN}.
+                {t("gadget.confirm_summary", {
+                  context: PLATFORM_CONTEXT,
+                  count: clean.run.removed.length,
+                  size: formatBytes(clean.run.freed_bytes),
+                })}
               </span>
               <button className="g-btn is-accent" onClick={() => runClean(clean.run)}>
-                Clean
+                {t("gadget.clean_action")}
               </button>
               <button className="g-link" onClick={() => setClean({ phase: "idle" })}>
-                Cancel
+                {t("gadget.cancel")}
               </button>
             </span>
           ))}
-        {clean.phase === "cleaning" && <span className="g-k">Moving caches to the {BIN}…</span>}
+        {clean.phase === "cleaning" && (
+          <span className="g-k">{t("gadget.cleaning", { context: PLATFORM_CONTEXT })}</span>
+        )}
         {clean.phase === "done" && (
           <span className="g-k">
-            Freed {formatBytes(clean.run.freed_bytes)}
-            {clean.run.skipped.length > 0 && `, ${clean.run.skipped.length} left in place`}.{" "}
+            {t("gadget.freed", { size: formatBytes(clean.run.freed_bytes) })}
+            {clean.run.skipped.length > 0 &&
+              t("gadget.left_in_place", { count: clean.run.skipped.length })}
+            .{" "}
             <button className="g-link" onClick={() => setClean({ phase: "idle" })}>
-              OK
+              {t("gadget.ok")}
             </button>
           </span>
         )}
@@ -336,14 +373,14 @@ export default function Gadget() {
           <span className="g-k g-err">
             {clean.message}{" "}
             <button className="g-link" onClick={() => setClean({ phase: "idle" })}>
-              OK
+              {t("gadget.ok")}
             </button>
           </span>
         )}
       </div>
 
       <button className="g-btn" onClick={openMain}>
-        Open Jharu
+        {t("gadget.open_jharu")}
       </button>
     </div>
   );

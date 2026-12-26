@@ -1,9 +1,12 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { formatBytes } from "../format";
+import { useTranslation } from "react-i18next";
+import { formatBytes, formatNumber } from "../format";
+import { PLATFORM_CONTEXT } from "../i18n";
 import type { AppInfo, CleanOutcome, LeftoverEntry } from "../types";
 
 export default function Uninstaller({ onRecovered }: { onRecovered: (bytes: number) => void }) {
+  const { t } = useTranslation();
   const [apps, setApps] = useState<AppInfo[] | null>(null);
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -95,25 +98,27 @@ export default function Uninstaller({ onRecovered }: { onRecovered: (bytes: numb
     <>
       <div className="view-head">
         <div>
-          <h2 className="view-title">Uninstaller</h2>
-          <p className="view-sub">Remove an app together with everything it left behind</p>
+          <h2 className="view-title">{t("uninstaller.title")}</h2>
+          <p className="view-sub">{t("uninstaller.sub")}</p>
         </div>
         <button className="btn" onClick={scan} disabled={scanning}>
-          {scanning ? "Scanning…" : "Rescan"}
+          {scanning ? t("uninstaller.scanning") : t("uninstaller.rescan")}
         </button>
       </div>
 
       {error && (
         <div className="banner-error">
           <span>{error}</span>
-          <button className="btn-ghost" onClick={() => setError(null)}>Dismiss</button>
+          <button className="btn-ghost" onClick={() => setError(null)}>
+            {t("uninstaller.dismiss")}
+          </button>
         </div>
       )}
 
       {scanning && !apps && (
         <div className="empty-state">
           <div className="spinner" />
-          <p>Listing installed apps and their sizes…</p>
+          <p>{t("uninstaller.scanning_empty")}</p>
         </div>
       )}
 
@@ -126,16 +131,23 @@ export default function Uninstaller({ onRecovered }: { onRecovered: (bytes: numb
               onClick={() => select(a)}
             >
               <span className="finding-name">{a.name}</span>
-              {a.version && <span className="badge stale">v{a.version}</span>}
+              {a.version && (
+                <span className="badge stale">
+                  {t("uninstaller.version", { version: a.version })}
+                </span>
+              )}
               {a.last_used_days != null && a.last_used_days > 90 && (
                 <span className="badge safety-caution">
-                  Unused {Math.round(a.last_used_days / 30)} mo
+                  {t("uninstaller.unused_months", { count: Math.round(a.last_used_days / 30) })}
                 </span>
               )}
               <span className="app-size">
                 {formatBytes(a.size_bytes)}
                 {a.data_bytes > 0 && (
-                  <span className="app-data"> + {formatBytes(a.data_bytes)} data</span>
+                  <span className="app-data">
+                    {" "}
+                    {t("uninstaller.plus_data", { size: formatBytes(a.data_bytes) })}
+                  </span>
                 )}
               </span>
             </button>
@@ -146,7 +158,9 @@ export default function Uninstaller({ onRecovered }: { onRecovered: (bytes: numb
           <div className="panel">
             <div className="panel-head">
               <span className="finding-name">{selected.name}</span>
-              <button className="btn-ghost sm" onClick={() => setSelected(null)}>Close</button>
+              <button className="btn-ghost sm" onClick={() => setSelected(null)}>
+                {t("uninstaller.close")}
+              </button>
             </div>
             {selected.bundle_id && <code className="finding-path">{selected.bundle_id}</code>}
 
@@ -156,15 +170,17 @@ export default function Uninstaller({ onRecovered }: { onRecovered: (bytes: numb
                 checked={checked.has(selected.path)}
                 onChange={() => toggle(selected.path)}
               />
-              <span className="child-name">App bundle</span>
+              <span className="child-name">{t("uninstaller.app_bundle")}</span>
               <span className="child-size">{formatBytes(selected.size_bytes)}</span>
             </label>
 
             <h3 className="section-title" style={{ marginTop: 14 }}>
-              Related data {leftovers ? `(${leftovers.length})` : ""}
+              {leftovers
+                ? t("uninstaller.related_data_count", { formatted: formatNumber(leftovers.length) })
+                : t("uninstaller.related_data")}
             </h3>
             {!leftovers && <div className="spinner sm" />}
-            {leftovers?.length === 0 && <p className="view-sub">No leftover data found.</p>}
+            {leftovers?.length === 0 && <p className="view-sub">{t("uninstaller.no_leftovers")}</p>}
             {leftovers?.map((l) => (
               <label key={l.path} className="check-row" title={l.path}>
                 <input
@@ -173,7 +189,9 @@ export default function Uninstaller({ onRecovered }: { onRecovered: (bytes: numb
                   onChange={() => toggle(l.path)}
                 />
                 <span className="child-name">{l.label}</span>
-                {!l.confident && <span className="badge safety-caution">Name match</span>}
+                {!l.confident && (
+                  <span className="badge safety-caution">{t("uninstaller.name_match")}</span>
+                )}
                 <span className="child-size">{formatBytes(l.size_bytes)}</span>
               </label>
             ))}
@@ -182,9 +200,16 @@ export default function Uninstaller({ onRecovered }: { onRecovered: (bytes: numb
               {confirming ? (
                 <span className="confirm">
                   <button className="btn-danger" onClick={uninstall} disabled={working}>
-                    {working ? "Removing…" : `Move ${formatBytes(selectedTotal)} to Trash`}
+                    {working
+                      ? t("uninstaller.removing")
+                      : t("uninstaller.move_to_trash", {
+                          context: PLATFORM_CONTEXT,
+                          size: formatBytes(selectedTotal),
+                        })}
                   </button>
-                  <button className="btn-ghost" onClick={() => setConfirming(false)}>Cancel</button>
+                  <button className="btn-ghost" onClick={() => setConfirming(false)}>
+                    {t("uninstaller.cancel")}
+                  </button>
                 </span>
               ) : (
                 <button
@@ -192,7 +217,7 @@ export default function Uninstaller({ onRecovered }: { onRecovered: (bytes: numb
                   disabled={checked.size === 0 || working}
                   onClick={() => setConfirming(true)}
                 >
-                  Uninstall ({formatBytes(selectedTotal)})
+                  {t("uninstaller.uninstall_btn", { size: formatBytes(selectedTotal) })}
                 </button>
               )}
             </div>

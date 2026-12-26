@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { formatBytes, isWindows } from "../format";
+import type { TFunction } from "i18next";
+import { useTranslation } from "react-i18next";
+import { formatBytes, formatNumber, isWindows } from "../format";
+import { PLATFORM_CONTEXT, translateBackendText } from "../i18n";
 import ConfirmClean from "../components/ConfirmClean";
-import type { Safety } from "../types";
 import type {
   BuildFolder,
   BuildProgress,
@@ -16,21 +18,22 @@ import "../styles/projects.css";
 type AgeFilter = 0 | 30 | 90 | 180;
 type Sort = "size" | "age";
 
-const BIN = isWindows ? "Recycle Bin" : "Trash";
 const ROOTS_KEY = "jharu.build-roots";
 
-const SAFETY_LABEL: Record<Safety, string> = {
-  safe: "Safe",
-  caution: "Caution",
-  risky: "Review first",
-};
+function withCode(text: string) {
+  return text.split("`").map((part, n) => (n % 2 ? <code key={n}>{part}</code> : part));
+}
 
-function ageLabel(days: number | null): string {
-  if (days == null) return "unknown";
-  if (days < 1) return "today";
-  if (days < 30) return `${days}d ago`;
-  if (days < 365) return `${Math.round(days / 30)} mo ago`;
-  return `${(days / 365).toFixed(1)} yr ago`;
+function ageLabel(days: number | null, locale: string, t: TFunction): string {
+  if (days == null) return t("projects.age.unknown");
+  if (days < 1) return t("projects.age.today");
+  if (days < 30) return t("projects.age.days_ago", { count: days });
+  if (days < 365) return t("projects.age.months_ago", { count: Math.round(days / 30) });
+  const years = new Intl.NumberFormat(locale, {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  }).format(days / 365);
+  return t("projects.age.years_ago", { years });
 }
 
 function baseName(path: string): string {
@@ -59,20 +62,21 @@ function saveRoots(roots: string[]) {
   }
 }
 
-function phaseText(p: BuildProgress): string {
+function phaseText(p: BuildProgress, t: TFunction): string {
   switch (p.phase) {
     case "find":
-      return "Looking for projects";
+      return t("projects.phase.find");
     case "size":
-      return "Measuring build folders";
+      return t("projects.phase.size");
     case "source":
-      return "Checking when each project last changed";
+      return t("projects.phase.source");
     case "remove":
-      return `Moving build folders to the ${BIN}`;
+      return t("projects.phase.remove", { context: PLATFORM_CONTEXT });
   }
 }
 
 export default function Projects({ onRecovered }: { onRecovered: (bytes: number) => void }) {
+  const { t } = useTranslation();
   const [report, setReport] = useState<BuildReport | null>(null);
   const [scanning, setScanning] = useState(false);
   const [removing, setRemoving] = useState(false);
@@ -106,7 +110,7 @@ export default function Projects({ onRecovered }: { onRecovered: (bytes: number)
     } catch (e) {
       const text = String(e);
       if (!text.includes("cancelled")) setError(text);
-      else setError("Scan cancelled. Nothing was changed.");
+      else setError(t("projects.scan_cancelled"));
     } finally {
       activeToken.current = null;
       setScanning(false);
@@ -209,7 +213,10 @@ export default function Projects({ onRecovered }: { onRecovered: (bytes: number)
   };
 
   const folderCount = allProjects.reduce((a, p) => a + p.folders.length, 0);
-  const title = `Move ${selectedFolders.length} build folder${selectedFolders.length === 1 ? "" : "s"} to the ${BIN}?`;
+  const title = t("projects.confirm_title", {
+    count: selectedFolders.length,
+    context: PLATFORM_CONTEXT,
+  });
 
   return (
     <>
@@ -219,7 +226,9 @@ export default function Projects({ onRecovered }: { onRecovered: (bytes: number)
             kind: "build",
             title,
             items: selectedFolders.map((f) =>
-              f.paths.length > 1 ? `${f.id} (+${f.paths.length - 1} more)` : f.id
+              f.paths.length > 1
+                ? t("projects.item_with_more", { id: f.id, count: f.paths.length - 1 })
+                : f.id
             ),
             bytes: selectedBytes,
             risky: selectedFolders.some((f) => f.safety === "risky"),
@@ -232,23 +241,27 @@ export default function Projects({ onRecovered }: { onRecovered: (bytes: number)
 
       <div className="view-head">
         <div>
-          <h2 className="view-title">Build folders</h2>
-          <p className="view-sub">
-            <code>node_modules</code>, Rust <code>target</code>, <code>.next</code>, virtualenvs and
-            other build output inside your projects — each one confirmed by the project beside it
-          </p>
+          <h2 className="view-title">{t("projects.title")}</h2>
+          <p className="view-sub">{withCode(t("projects.sub"))}</p>
         </div>
         <button className="btn" onClick={scan} disabled={busy}>
-          {scanning ? "Scanning…" : "Rescan"}
+          {scanning ? t("projects.scanning") : t("projects.rescan")}
         </button>
       </div>
 
       <div className="bf-roots">
-        <span>Searching your home folder{roots.length > 0 ? " and" : ""}</span>
+        <span>
+          {t(roots.length > 0 ? "projects.searching_home_and" : "projects.searching_home")}
+        </span>
         {roots.map((r) => (
           <span key={r} className="bf-root-chip">
             <code>{r}</code>
-            <button onClick={() => dropRoot(r)} disabled={busy} title="Stop searching here" aria-label={`Remove ${r}`}>
+            <button
+              onClick={() => dropRoot(r)}
+              disabled={busy}
+              title={t("projects.stop_searching_here")}
+              aria-label={t("projects.remove_root", { root: r })}
+            >
               ×
             </button>
           </span>
@@ -256,19 +269,21 @@ export default function Projects({ onRecovered }: { onRecovered: (bytes: number)
         <input
           className="bf-root-input"
           value={rootInput}
-          placeholder={isWindows ? "Add a folder, e.g. D:\\code" : "Add a folder, e.g. /Volumes/Work/code"}
+          placeholder={t("projects.add_root_placeholder", { context: PLATFORM_CONTEXT })}
           onChange={(e) => setRootInput(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && addRoot()}
         />
         <button className="btn-ghost sm" onClick={addRoot} disabled={!rootInput.trim()}>
-          Add
+          {t("projects.add_root")}
         </button>
       </div>
 
       {error && (
         <div className="banner-error">
           <span>{error}</span>
-          <button className="btn-ghost" onClick={() => setError(null)}>Dismiss</button>
+          <button className="btn-ghost" onClick={() => setError(null)}>
+            {t("projects.dismiss")}
+          </button>
         </div>
       )}
 
@@ -276,12 +291,15 @@ export default function Projects({ onRecovered }: { onRecovered: (bytes: number)
         <div className="banner-info bf-progress">
           <div className="meter-head">
             <span>
-              {phaseText(progress)}
+              {phaseText(progress, t)}
               {progress.current && ` · ${progress.current}`}
             </span>
             {progress.total > 0 && (
               <span className="meter-value">
-                {Math.min(progress.done, progress.total)} of {progress.total}
+                {t("projects.progress_of", {
+                  done: formatNumber(Math.min(progress.done, progress.total)),
+                  total: formatNumber(progress.total),
+                })}
               </span>
             )}
           </div>
@@ -299,11 +317,11 @@ export default function Projects({ onRecovered }: { onRecovered: (bytes: number)
           <div className="bf-progress-actions">
             <p className="model-meta">
               {progress.phase === "remove"
-                ? `Large folders can take a while. Cancel stops after the folder it is on; nothing already in the ${BIN} is touched.`
-                : "Scanning only reads your disk. You can keep using Jharu in the meantime."}
+                ? t("projects.progress_remove_hint", { context: PLATFORM_CONTEXT })
+                : t("projects.progress_scan_hint")}
             </p>
             <button className="btn" onClick={cancel} disabled={cancelling}>
-              {cancelling ? "Cancelling…" : "Cancel"}
+              {cancelling ? t("projects.cancelling") : t("projects.cancel")}
             </button>
           </div>
         </div>
@@ -313,19 +331,26 @@ export default function Projects({ onRecovered }: { onRecovered: (bytes: number)
         <div className="banner-info">
           {outcome.removed.length > 0 && (
             <>
-              Moved {outcome.removed.length} build folder{outcome.removed.length === 1 ? "" : "s"} to
-              the {BIN} ({formatBytes(outcome.freed_bytes)}). Your source files were not touched.{" "}
+              {t("projects.outcome_moved", {
+                count: outcome.removed.length,
+                size: formatBytes(outcome.freed_bytes),
+                context: PLATFORM_CONTEXT,
+              })}{" "}
             </>
           )}
           {outcome.already_gone.length > 0 && (
-            <>{outcome.already_gone.length} had already disappeared. </>
+            <>
+              {t("projects.outcome_already_gone", { count: outcome.already_gone.length })}{" "}
+            </>
           )}
           {outcome.cancelled && (
-            <>Cancelled: {outcome.not_started} folder{outcome.not_started === 1 ? "" : "s"} not started. </>
+            <>
+              {t("projects.outcome_cancelled", { count: outcome.not_started })}{" "}
+            </>
           )}
           {outcome.skipped.length > 0 && (
             <>
-              Skipped {outcome.skipped.length}:
+              {t("projects.outcome_skipped", { count: outcome.skipped.length })}
               <ul className="wt-reasons">
                 {outcome.skipped.map((s) => (
                   <li key={s}>{s}</li>
@@ -337,13 +362,13 @@ export default function Projects({ onRecovered }: { onRecovered: (bytes: number)
             outcome.already_gone.length === 0 &&
             outcome.skipped.length === 0 &&
             !outcome.cancelled &&
-            "Nothing was moved."}
+            t("projects.outcome_nothing")}
         </div>
       )}
 
       {report && report.skipped_roots.length > 0 && (
         <div className="banner-info">
-          Not searched:
+          {t("projects.not_searched")}
           <ul className="wt-reasons">
             {report.skipped_roots.map((s) => (
               <li key={s}>{s}</li>
@@ -355,7 +380,7 @@ export default function Projects({ onRecovered }: { onRecovered: (bytes: number)
       {scanning && !report && (
         <div className="empty-state">
           <div className="spinner" />
-          <p>Looking through your projects for build folders…</p>
+          <p>{t("projects.scanning_empty")}</p>
         </div>
       )}
 
@@ -363,46 +388,49 @@ export default function Projects({ onRecovered }: { onRecovered: (bytes: number)
         <>
           <section className="metrics">
             <div className="metric">
-              <span className="metric-label">All build folders</span>
+              <span className="metric-label">{t("projects.metrics.all")}</span>
               <span className="metric-value">{formatBytes(report.total_bytes)}</span>
             </div>
             <div className="metric accent">
-              <span className="metric-label">Rated safe</span>
+              <span className="metric-label">{t("projects.metrics.safe")}</span>
               <span className="metric-value">{formatBytes(report.safe_bytes)}</span>
             </div>
             <div className="metric">
-              <span className="metric-label">Projects</span>
+              <span className="metric-label">{t("projects.metrics.projects")}</span>
               <span className="metric-value">
-                {allProjects.length} · {folderCount} folder{folderCount === 1 ? "" : "s"}
+                {t("projects.metrics.projects_value", {
+                  count: folderCount,
+                  projects: formatNumber(allProjects.length),
+                  folders: formatNumber(folderCount),
+                })}
               </span>
             </div>
           </section>
 
           <div className="banner-info">
-            Jharu offers a folder only when the project beside it confirms what it is, such as a{" "}
-            <code>package.json</code> next to <code>node_modules</code> or a <code>Cargo.toml</code> next
-            to <code>target</code>. It moves folders to the {BIN}, never your source, and checks each one
-            again just before moving it. Anything a dev server or build tool is using is left alone.
+            {withCode(t("projects.info_banner", { context: PLATFORM_CONTEXT }))}
           </div>
 
           <div className="filter-row">
-            <div className="filter-tabs" role="group" aria-label="Project age">
+            <div className="filter-tabs" role="group" aria-label={t("projects.project_age_aria")}>
               {([0, 30, 90, 180] as AgeFilter[]).map((d) => (
                 <button
                   key={d}
                   className={`filter-tab ${age === d ? "is-active" : ""}`}
                   onClick={() => setAge(d)}
                 >
-                  {d === 0 ? "All projects" : `Untouched ${d}+ days`}
+                  {d === 0
+                    ? t("projects.filter_all")
+                    : t("projects.filter_untouched_days", { days: d })}
                 </button>
               ))}
             </div>
             <div className="bf-toolbar">
               <label className="model-meta">
-                Sort by{" "}
+                {t("projects.sort_by")}{" "}
                 <select value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
-                  <option value="size">Size</option>
-                  <option value="age">Longest untouched</option>
+                  <option value="size">{t("projects.sort_size")}</option>
+                  <option value="age">{t("projects.sort_age")}</option>
                 </select>
               </label>
               <button
@@ -410,18 +438,21 @@ export default function Projects({ onRecovered }: { onRecovered: (bytes: number)
                 disabled={busy || safeVisible.length === 0}
                 onClick={() => setSelected(new Set(safeVisible.map((f) => f.id)))}
               >
-                Select all safe
+                {t("projects.select_all_safe")}
               </button>
               <button
                 className="btn-ghost sm"
                 disabled={busy || selected.size === 0}
                 onClick={() => setSelected(new Set())}
               >
-                Clear
+                {t("projects.clear_selection")}
               </button>
               {selectedFolders.length > 0 && (
                 <button className="btn-clean" disabled={busy} onClick={() => setConfirming(true)}>
-                  {`Remove ${selectedFolders.length} selected (${formatBytes(selectedBytes)})`}
+                  {t("projects.remove_selected", {
+                    count: selectedFolders.length,
+                    size: formatBytes(selectedBytes),
+                  })}
                 </button>
               )}
             </div>
@@ -430,9 +461,7 @@ export default function Projects({ onRecovered }: { onRecovered: (bytes: number)
           {projects.length === 0 && (
             <div className="empty-state">
               <p>
-                {allProjects.length === 0
-                  ? "No build folders found in your projects."
-                  : "No projects match this filter."}
+                {allProjects.length === 0 ? t("projects.empty_none") : t("projects.empty_filter")}
               </p>
             </div>
           )}
@@ -448,20 +477,8 @@ export default function Projects({ onRecovered }: { onRecovered: (bytes: number)
             />
           ))}
 
-          <p className="footnote">
-            Folders are pre-selected only when they are rated Safe and the project's own files have not
-            changed for 30 days. Safe means the build tool brings the folder back by itself, or a
-            lockfile makes the reinstall identical. Virtual environments and CMake folders are rated
-            Caution because they need a reinstall or the original configure options. "Last changed"
-            looks at the project's source files, not at its build output.
-          </p>
-          {isWindows && (
-            <p className="footnote">
-              Windows deletes a folder for good, without asking, when it is larger than the Recycle
-              Bin's size limit or the Recycle Bin is turned off for that drive. Check the limit in the
-              Recycle Bin's Properties before removing very large folders.
-            </p>
-          )}
+          <p className="footnote">{t("projects.footnote")}</p>
+          {isWindows && <p className="footnote">{t("projects.windows_limit_note")}</p>}
         </>
       )}
     </>
@@ -497,17 +514,23 @@ function ProjectCard({
   onToggle: (f: BuildFolder) => void;
   onError: (message: string) => void;
 }) {
+  const { t, i18n } = useTranslation();
+  const locale = i18n.resolvedLanguage || i18n.language || "en";
+
   return (
     <section className="bf-project">
       <div className="bf-project-head">
         <h3 className="bf-project-name">
-          {project.name} <span className="count">{project.folders.length}</span>
+          {project.name} <span className="count">{formatNumber(project.folders.length)}</span>
         </h3>
         <span className="size">{formatBytes(project.total_bytes)}</span>
       </div>
       <p className="bf-project-meta">
-        {project.project_type} · source files last changed {ageLabel(project.source_modified_days)} ·{" "}
-        <code>{project.path}</code>
+        {project.project_type} ·{" "}
+        {t("projects.source_changed", {
+          age: ageLabel(project.source_modified_days, locale, t),
+        })}{" "}
+        · <code>{project.path}</code>
       </p>
       <div className="findings">
         {project.folders.map((f) => (
@@ -517,18 +540,22 @@ function ProjectCard({
               checked={selected.has(f.id) && !f.in_use}
               disabled={f.in_use || busy}
               onChange={() => onToggle(f)}
-              title={f.in_use ? "In use right now, so Jharu will not remove it" : undefined}
+              title={f.in_use ? t("projects.in_use_tooltip") : undefined}
             />
             <div className="model-main">
               <div className="finding-title">
                 <span className="finding-name">{folderName(f)}</span>
                 <span className="badge cat-dev_cache">{f.label}</span>
-                <span className={`badge safety-${f.safety}`}>{SAFETY_LABEL[f.safety]}</span>
-                {f.in_use && <span className="badge safety-caution">In use</span>}
+                <span className={`badge safety-${f.safety}`}>
+                  {t(`projects.safety.${f.safety}`)}
+                </span>
+                {f.in_use && (
+                  <span className="badge safety-caution">{t("projects.in_use_badge")}</span>
+                )}
               </div>
               <code className="finding-path">{f.id}</code>
               <p className="bf-rebuild">
-                Comes back with <code>{f.rebuild}</code>
+                {t("projects.comes_back_with")} <code>{f.rebuild}</code>
               </p>
               <ul className="safety-reasons">
                 {f.reasons.map((r) => (
@@ -536,7 +563,7 @@ function ProjectCard({
                     <span className="reason-mark" aria-hidden>
                       {r.level === "ok" ? "✓" : r.level === "warn" ? "!" : "✕"}
                     </span>
-                    {r.text}
+                    {translateBackendText(r.text)}
                   </li>
                 ))}
               </ul>
@@ -551,7 +578,7 @@ function ProjectCard({
                 invoke("reveal_path", { path: f.id }).catch((err) => onError(String(err)));
               }}
             >
-              Show
+              {t("projects.show")}
             </button>
           </label>
         ))}

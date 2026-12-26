@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { formatBytes, isWindows } from "../format";
+import { useTranslation } from "react-i18next";
+import { formatBytes, formatNumber } from "../format";
+import { PLATFORM_CONTEXT, translateBackendText } from "../i18n";
 import type { Reason, Safety } from "../types";
 import "../styles/dupes.css";
 
@@ -78,7 +80,6 @@ interface Progress {
   current: string;
 }
 
-const BIN = isWindows ? "Recycle Bin" : "Trash";
 const PAGE = 60;
 
 const MIN_SIZES: { label: string; bytes: number }[] = [
@@ -89,40 +90,13 @@ const MIN_SIZES: { label: string; bytes: number }[] = [
   { label: "100 MB", bytes: 100 << 20 },
 ];
 
-const SAFETY_LABEL: Record<Safety, string> = { safe: "Safe", caution: "Caution", risky: "Risky" };
-const KIND_LABEL: Record<Kind, string> = { files: "Your files", model: "ML model", package: "Package" };
-
-function ageLabel(days: number | null): string {
-  if (days == null) return "unknown age";
-  if (days < 1) return "changed today";
-  if (days < 30) return `changed ${days}d ago`;
-  if (days < 365) return `changed ${Math.round(days / 30)} mo ago`;
-  return `changed ${(days / 365).toFixed(1)} yr ago`;
-}
-
-function phaseText(p: Progress): string {
-  switch (p.phase) {
-    case "listing":
-      return `Listing files · ${p.done.toLocaleString()} found`;
-    case "checking":
-      return `Checking which files are the same file · ${p.done} of ${p.total}`;
-    case "comparing":
-      return `Comparing the start and end of ${p.total} files · ${p.done} done`;
-    case "hashing":
-      return `Reading whole files · ${formatBytes(p.done)} of ${formatBytes(p.total)}`;
-    case "removing":
-      return `Moving copies to the ${BIN} · ${Math.min(p.done, p.total)} of ${p.total}`;
-    default:
-      return "Working…";
-  }
-}
-
 function progressFraction(p: Progress): number | null {
   if (p.phase === "listing" || p.total === 0) return null;
   return Math.min(1, p.done / p.total);
 }
 
 export default function Duplicates({ onRecovered }: { onRecovered: (bytes: number) => void }) {
+  const { t, i18n } = useTranslation();
   const [roots, setRoots] = useState<RootInfo[]>([]);
   const [adding, setAdding] = useState("");
   const [minBytes, setMinBytes] = useState(1 << 20);
@@ -318,43 +292,81 @@ export default function Duplicates({ onRecovered }: { onRecovered: (bytes: numbe
   const fraction = progress ? progressFraction(progress) : null;
   const toolGroups = groups.filter((g) => g.kind !== "files").length;
 
+  const fmtOneDecimal = (value: number) =>
+    new Intl.NumberFormat(i18n.resolvedLanguage || i18n.language || "en", {
+      minimumFractionDigits: 1,
+      maximumFractionDigits: 1,
+    }).format(value);
+
+  const ageLabel = (days: number | null): string => {
+    if (days == null) return t("duplicates.age.unknown");
+    if (days < 1) return t("duplicates.age.today");
+    if (days < 30) return t("duplicates.age.days", { count: days });
+    if (days < 365) return t("duplicates.age.months", { count: Math.round(days / 30) });
+    return t("duplicates.age.years", { years: fmtOneDecimal(days / 365) });
+  };
+
+  const phaseText = (p: Progress): string => {
+    switch (p.phase) {
+      case "listing":
+        return t("duplicates.phase.listing", { done: formatNumber(p.done) });
+      case "checking":
+        return t("duplicates.phase.checking", { done: formatNumber(p.done), total: formatNumber(p.total) });
+      case "comparing":
+        return t("duplicates.phase.comparing", { total: formatNumber(p.total), done: formatNumber(p.done) });
+      case "hashing":
+        return t("duplicates.phase.hashing", { done: formatBytes(p.done), total: formatBytes(p.total) });
+      case "removing":
+        return t("duplicates.phase.removing", {
+          context: PLATFORM_CONTEXT,
+          done: formatNumber(Math.min(p.done, p.total)),
+          total: formatNumber(p.total),
+        });
+      default:
+        return t("duplicates.phase.working");
+    }
+  };
+
   return (
     <>
       {confirming && (
         <div className="modal-backdrop" role="dialog" aria-modal="true" onClick={() => setConfirming(false)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <h3 className="modal-title">
-              Move {planCopies.length} duplicate cop{planCopies.length === 1 ? "y" : "ies"} to the {BIN}?
+              {t("duplicates.modal.title", { context: PLATFORM_CONTEXT, count: planCopies.length })}
             </h3>
-            <p className="modal-body">
-              Every group keeps one copy. Just before moving anything, Jharu reads the copy you keep and each
-              copy you remove again and compares them with what the scan found. A copy that changed, is in
-              use, or is now rated worse is left where it is.
-            </p>
+            <p className="modal-body">{t("duplicates.modal.body")}</p>
             {(planCaution > 0 || planRisky > 0) && (
               <p className="modal-warn">
-                {planCaution > 0 &&
-                  `${planCaution} of these ${planCaution === 1 ? "is" : "are"} rated Caution: the content stays in the copy you keep, but a program may still point at the one you remove. `}
-                {planRisky > 0 &&
-                  `${planRisky} ${planRisky === 1 ? "is" : "are"} rated Risky (for example in a cloud-sync folder, where removing it also removes it from your other devices): check its reasons first.`}
+                {planCaution > 0 && t("duplicates.modal.warn_caution", { count: planCaution })}
+                {planCaution > 0 && planRisky > 0 ? " " : ""}
+                {planRisky > 0 && t("duplicates.modal.warn_risky", { count: planRisky })}
               </p>
             )}
             <div className="modal-items">
               {planCopies.slice(0, 4).map((c) => (
                 <code key={c.path} className="modal-item">{c.path}</code>
               ))}
-              {planCopies.length > 4 && <span className="modal-more">and {planCopies.length - 4} more</span>}
+              {planCopies.length > 4 && (
+                <span className="modal-more">
+                  {t("duplicates.modal.more", { count: planCopies.length - 4 })}
+                </span>
+              )}
             </div>
             <div className="modal-total">
-              <span>Space reclaimed</span>
+              <span>{t("duplicates.modal.space_reclaimed")}</span>
               <strong>{formatBytes(planBytes)}</strong>
             </div>
             <p className="modal-foot">
-              Everything moves to the {BIN}, so you can put it back until you empty it.
+              {t("duplicates.modal.foot", { context: PLATFORM_CONTEXT })}
             </p>
             <div className="modal-actions">
-              <button className="btn" onClick={() => setConfirming(false)}>No, keep them</button>
-              <button className="btn-danger" onClick={removeSelected}>Yes, move to {BIN}</button>
+              <button className="btn" onClick={() => setConfirming(false)}>
+                {t("duplicates.modal.cancel")}
+              </button>
+              <button className="btn-danger" onClick={removeSelected}>
+                {t("duplicates.modal.confirm", { context: PLATFORM_CONTEXT })}
+              </button>
             </div>
           </div>
         </div>
@@ -362,34 +374,36 @@ export default function Duplicates({ onRecovered }: { onRecovered: (bytes: numbe
 
       <div className="view-head">
         <div>
-          <h2 className="view-title">Duplicates</h2>
-          <p className="view-sub">
-            Identical files in your folders, and the same model or package stored by several tools
-          </p>
+          <h2 className="view-title">{t("duplicates.title")}</h2>
+          <p className="view-sub">{t("duplicates.sub")}</p>
         </div>
         <button className="btn" onClick={scan} disabled={busy || roots.length + (includeCaches ? 1 : 0) === 0}>
-          {scanning ? "Scanning…" : report ? "Scan again" : "Find duplicates"}
+          {scanning
+            ? t("duplicates.scanning")
+            : report
+              ? t("duplicates.scan_again")
+              : t("duplicates.find_duplicates")}
         </button>
       </div>
 
       {error && (
         <div className="banner-error">
           <span>{error}</span>
-          <button className="btn-ghost" onClick={() => setError(null)}>Dismiss</button>
+          <button className="btn-ghost" onClick={() => setError(null)}>{t("duplicates.dismiss")}</button>
         </div>
       )}
 
       <section className="dupes-setup">
         <div>
-          <h3>Folders to search</h3>
+          <h3>{t("duplicates.folders_heading")}</h3>
           <div className="dupes-roots" style={{ marginTop: 8 }}>
-            {roots.length === 0 && <span className="model-meta">No folders yet — add one below.</span>}
+            {roots.length === 0 && <span className="model-meta">{t("duplicates.no_folders")}</span>}
             {roots.map((r) => (
               <span key={r.path} className="dupes-chip" title={r.path}>
                 {r.label}
                 <code>{r.path}</code>
                 <button
-                  aria-label={`Do not search ${r.label}`}
+                  aria-label={t("duplicates.remove_folder_aria", { label: r.label })}
                   disabled={busy}
                   onClick={() => setRoots((prev) => prev.filter((x) => x.path !== r.path))}
                 >
@@ -403,16 +417,18 @@ export default function Duplicates({ onRecovered }: { onRecovered: (bytes: numbe
           <input
             type="text"
             value={adding}
-            placeholder={isWindows ? "Add a folder, e.g. D:\\Photos" : "Add a folder, e.g. /Volumes/Archive"}
+            placeholder={t("duplicates.add_placeholder", { context: PLATFORM_CONTEXT })}
             onChange={(e) => setAdding(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && addFolder()}
             disabled={busy}
           />
-          <button className="btn" onClick={addFolder} disabled={busy || !adding.trim()}>Add folder</button>
+          <button className="btn" onClick={addFolder} disabled={busy || !adding.trim()}>
+            {t("duplicates.add_folder")}
+          </button>
         </div>
         <div className="dupes-options">
           <label>
-            Ignore files smaller than
+            {t("duplicates.ignore_smaller")}
             <select value={minBytes} onChange={(e) => setMinBytes(Number(e.target.value))} disabled={busy}>
               {MIN_SIZES.map((m) => (
                 <option key={m.bytes} value={m.bytes}>{m.label}</option>
@@ -426,7 +442,7 @@ export default function Duplicates({ onRecovered }: { onRecovered: (bytes: numbe
               onChange={(e) => setIncludeCaches(e.target.checked)}
               disabled={busy}
             />
-            Also compare ML model and package caches (Hugging Face, Ollama, LM Studio, PyTorch, pip, uv, conda)
+            {t("duplicates.include_caches")}
           </label>
         </div>
       </section>
@@ -447,27 +463,30 @@ export default function Duplicates({ onRecovered }: { onRecovered: (bytes: numbe
           </div>
           <div className="dupes-progress-actions">
             <span className="model-meta">
-              {progress.current ? progress.current : "Files are only read, never changed, while scanning."}
+              {progress.current ? progress.current : t("duplicates.progress_readonly")}
             </span>
-            <button className="btn" onClick={cancel}>Cancel</button>
+            <button className="btn" onClick={cancel}>{t("duplicates.cancel")}</button>
           </div>
         </div>
       )}
 
       {outcome && !progress && (
         <div className="banner-info">
-          {outcome.cancelled && <>Stopped before finishing. </>}
+          {outcome.cancelled && <>{t("duplicates.outcome.stopped")} </>}
           {outcome.removed.length > 0 ? (
             <>
-              Moved {outcome.removed.length} file{outcome.removed.length === 1 ? "" : "s"} to the {BIN} (
-              {formatBytes(outcome.freed_bytes)}). The copies you kept were checked first.{" "}
+              {t("duplicates.outcome.moved", {
+                context: PLATFORM_CONTEXT,
+                count: outcome.removed.length,
+                size: formatBytes(outcome.freed_bytes),
+              })}{" "}
             </>
           ) : (
-            !outcome.cancelled && <>Nothing was moved. </>
+            !outcome.cancelled && <>{t("duplicates.outcome.nothing_moved")} </>
           )}
           {outcome.skipped.length > 0 && (
             <>
-              Left alone {outcome.skipped.length}:
+              {t("duplicates.outcome.left_alone", { count: outcome.skipped.length })}
               <ul className="wt-reasons">
                 {outcome.skipped.map((s) => (
                   <li key={s}>{s}</li>
@@ -481,69 +500,84 @@ export default function Duplicates({ onRecovered }: { onRecovered: (bytes: numbe
       {scanning && !report && (
         <div className="empty-state">
           <div className="spinner" />
-          <p>Comparing sizes first, then only reading files that could really be the same…</p>
+          <p>{t("duplicates.scanning_empty")}</p>
         </div>
       )}
 
       {report && (
         <>
           {report.cancelled && (
-            <div className="banner-info">The scan was cancelled, so no results are shown. Nothing was changed.</div>
+            <div className="banner-info">{t("duplicates.scan_cancelled")}</div>
           )}
 
           <section className="metrics">
             <div className="metric accent">
-              <span className="metric-label">Could be freed</span>
+              <span className="metric-label">{t("duplicates.metrics.wasted")}</span>
               <span className="metric-value">{formatBytes(report.wasted_bytes)}</span>
             </div>
             <div className="metric">
-              <span className="metric-label">Rated Safe</span>
+              <span className="metric-label">{t("duplicates.metrics.safe")}</span>
               <span className="metric-value">{formatBytes(report.safe_bytes)}</span>
             </div>
             <div className="metric">
-              <span className="metric-label">Sets of duplicates</span>
-              <span className="metric-value">{groups.length}</span>
+              <span className="metric-label">{t("duplicates.metrics.sets")}</span>
+              <span className="metric-value">{formatNumber(groups.length)}</span>
             </div>
             <div className="metric">
-              <span className="metric-label">Already sharing space</span>
+              <span className="metric-label">{t("duplicates.metrics.shared")}</span>
               <span className="metric-value">{formatBytes(report.hard_link_bytes)}</span>
             </div>
           </section>
 
           {!report.cancelled && (
             <p className="footnote left">
-              Looked at {report.files_seen.toLocaleString()} files of {MIN_SIZES.find((m) => m.bytes === report.min_bytes)?.label ?? formatBytes(report.min_bytes)} or
-              more in {report.seconds.toFixed(1)} s.
-              {report.caches.length > 0 && <> Also compared the caches of {report.caches.join(", ")}.</>}
+              {t("duplicates.summary.looked_at", {
+                files: formatNumber(report.files_seen),
+                minSize: MIN_SIZES.find((m) => m.bytes === report.min_bytes)?.label ?? formatBytes(report.min_bytes),
+                seconds: fmtOneDecimal(report.seconds),
+              })}
+              {report.caches.length > 0 && (
+                <> {t("duplicates.summary.caches", { caches: report.caches.join(", ") })}</>
+              )}
               {report.online_only_skipped > 0 && (
-                <> {report.online_only_skipped} cloud file{report.online_only_skipped === 1 ? " is" : "s are"} stored only online and were not read.</>
+                <> {t("duplicates.summary.online_only", { count: report.online_only_skipped })}</>
               )}
               {report.unreadable_count > 0 && (
                 <span title={report.unreadable.join("\n")}>
-                  {" "}{report.unreadable_count} file{report.unreadable_count === 1 ? "" : "s"} could not be read (open in another program or no permission); hover for names.
+                  {" "}{t("duplicates.summary.unreadable", { count: report.unreadable_count })}
                 </span>
               )}
             </p>
           )}
 
           <div className="banner-info">
-            Files count as duplicates only when their whole content is identical (checked with a hash), never by
-            name or date. Hard links — several names for one file — are not duplicates and are listed
-            separately. Jharu keeps one copy of each set, moves the others to the {BIN}, and reads both again
-            right before it does.
+            {t("duplicates.info_banner", { context: PLATFORM_CONTEXT })}
           </div>
 
           {report.hard_links.length > 0 && (
             <details className="dupes-shared">
               <summary>
-                {report.hard_links.length} file{report.hard_links.length === 1 ? "" : "s"} with several names
-                ({report.hard_links.some((h) => h.clones) ? "hard links or APFS clones" : "hard links"}) already
-                share space — {formatBytes(report.hard_link_bytes)} that is not wasted
+                {t(
+                  report.hard_links.some((h) => h.clones)
+                    ? "duplicates.shared.summary_clones"
+                    : "duplicates.shared.summary_hardlinks",
+                  {
+                    count: report.hard_links.length,
+                    size: formatBytes(report.hard_link_bytes),
+                  },
+                )}
               </summary>
               {report.hard_links.slice(0, 50).map((h) => (
                 <div key={h.paths[0]} className="dupes-shared-set">
                   <strong>
-                    {h.name} · {formatBytes(h.size_bytes)} stored once, {h.paths.length} {h.clones ? "clones" : "names"}
+                    {t(
+                      h.clones ? "duplicates.shared.item_clones" : "duplicates.shared.item_names",
+                      {
+                        name: h.name,
+                        size: formatBytes(h.size_bytes),
+                        count: h.paths.length,
+                      },
+                    )}
                   </strong>
                   {h.paths.map((p) => (
                     <code key={p}>{p}</code>
@@ -559,29 +593,35 @@ export default function Duplicates({ onRecovered }: { onRecovered: (bytes: numbe
                 className={`filter-tab ${filter === "all" ? "is-active" : ""}`}
                 onClick={() => { setFilter("all"); setShown(PAGE); }}
               >
-                All ({groups.length})
+                {t("duplicates.filters.all", { count: groups.length })}
               </button>
               <button
                 className={`filter-tab ${filter === "tools" ? "is-active" : ""}`}
                 onClick={() => { setFilter("tools"); setShown(PAGE); }}
               >
-                ML models and packages ({toolGroups})
+                {t("duplicates.filters.tools", { count: toolGroups })}
               </button>
               <button
                 className={`filter-tab ${filter === "files" ? "is-active" : ""}`}
                 onClick={() => { setFilter("files"); setShown(PAGE); }}
               >
-                Your files ({groups.length - toolGroups})
+                {t("duplicates.filters.files", { count: groups.length - toolGroups })}
               </button>
             </div>
             <div className="confirm">
-              <button className="btn-ghost sm" onClick={selectAllSafe} disabled={busy}>Select all Safe</button>
+              <button className="btn-ghost sm" onClick={selectAllSafe} disabled={busy}>
+                {t("duplicates.select_all_safe")}
+              </button>
               <button className="btn-ghost sm" onClick={() => setSelected(new Set())} disabled={busy || selected.size === 0}>
-                Clear
+                {t("duplicates.clear_selection")}
               </button>
               {planCopies.length > 0 && (
                 <button className="btn-clean" disabled={busy} onClick={() => setConfirming(true)}>
-                  Move {planCopies.length} cop{planCopies.length === 1 ? "y" : "ies"} to {BIN} ({formatBytes(planBytes)})
+                  {t("duplicates.move_btn", {
+                    context: PLATFORM_CONTEXT,
+                    count: planCopies.length,
+                    size: formatBytes(planBytes),
+                  })}
                 </button>
               )}
             </div>
@@ -589,7 +629,7 @@ export default function Duplicates({ onRecovered }: { onRecovered: (bytes: numbe
 
           {groups.length === 0 && !report.cancelled && (
             <div className="empty-state">
-              <p>No duplicates found in these folders.</p>
+              <p>{t("duplicates.empty")}</p>
             </div>
           )}
 
@@ -601,16 +641,18 @@ export default function Duplicates({ onRecovered }: { onRecovered: (bytes: numbe
                   <div className="dupes-group-title">
                     <div className="finding-title">
                       <span className="finding-name" title={g.name}>{g.name}</span>
-                      <span className={`badge cat-${g.kind === "files" ? "app_data" : "ml_models"}`}>{KIND_LABEL[g.kind]}</span>
+                      <span className={`badge cat-${g.kind === "files" ? "app_data" : "ml_models"}`}>
+                        {t(`duplicates.kind.${g.kind}`)}
+                      </span>
                     </div>
                     <span className="model-meta">
-                      {g.copies.length} copies of {formatBytes(g.size_bytes)} each
+                      {t("duplicates.copies_each", { count: g.copies.length, size: formatBytes(g.size_bytes) })}
                     </span>
                   </div>
                   <div className="dupes-group-side">
                     <span className="size">{formatBytes(g.wasted_bytes)}</span>
                     <button className="btn-ghost sm" disabled={busy} onClick={() => selectGroup(g)}>
-                      Select duplicates
+                      {t("duplicates.select_duplicates")}
                     </button>
                   </div>
                 </div>
@@ -627,7 +669,7 @@ export default function Duplicates({ onRecovered }: { onRecovered: (bytes: numbe
                             disabled={busy}
                             onChange={() => chooseKeeper(g, c)}
                           />
-                          Keep
+                          {t("duplicates.keep")}
                         </label>
                         <label className={isKeeper || !c.removable ? "is-off" : ""}>
                           <input
@@ -635,22 +677,22 @@ export default function Duplicates({ onRecovered }: { onRecovered: (bytes: numbe
                             checked={!isKeeper && c.removable && selected.has(c.path)}
                             disabled={busy || isKeeper || !c.removable}
                             onChange={() => toggle(c)}
-                            title={c.removable ? undefined : "Jharu will not remove this one"}
+                            title={c.removable ? undefined : t("duplicates.not_removable_title")}
                           />
-                          Remove
+                          {t("duplicates.remove")}
                         </label>
                       </div>
                       <div className="dupes-copy-main">
                         <div className="finding-title">
                           <span className="finding-name">{c.place}</span>
-                          <span className={`badge safety-${c.safety}`}>{SAFETY_LABEL[c.safety]}</span>
-                          {isKeeper && <span className="badge cat-dev_cache">Kept</span>}
+                          <span className={`badge safety-${c.safety}`}>{t(`duplicates.safety.${c.safety}`)}</span>
+                          {isKeeper && <span className="badge cat-dev_cache">{t("duplicates.kept_badge")}</span>}
                         </div>
                         <code className="finding-path">{c.path}</code>
                         <span className="model-meta">{ageLabel(c.modified_days)}</span>
                         {c.link_paths.length > 0 && (
                           <span className="dupes-links">
-                            Same data, also at: {c.link_paths.join(" · ")}
+                            {t("duplicates.also_at", { paths: c.link_paths.join(" · ") })}
                           </span>
                         )}
                         {isKeeper && c.keep_note && c.keep && !keepOverride[g.hash] && (
@@ -662,7 +704,7 @@ export default function Duplicates({ onRecovered }: { onRecovered: (bytes: numbe
                               <span className="reason-mark" aria-hidden>
                                 {r.level === "ok" ? "✓" : r.level === "warn" ? "!" : "✕"}
                               </span>
-                              {r.text}
+                              {translateBackendText(r.text)}
                             </li>
                           ))}
                         </ul>
@@ -671,7 +713,7 @@ export default function Duplicates({ onRecovered }: { onRecovered: (bytes: numbe
                         className="btn-ghost sm"
                         onClick={() => invoke("reveal_path", { path: c.path }).catch((err) => setError(String(err)))}
                       >
-                        Show
+                        {t("duplicates.show")}
                       </button>
                     </div>
                   );
@@ -683,18 +725,12 @@ export default function Duplicates({ onRecovered }: { onRecovered: (bytes: numbe
           {visible.length > shown && (
             <div className="dupes-more">
               <button className="btn" onClick={() => setShown((n) => n + PAGE)}>
-                Show more ({visible.length - shown} more sets)
+                {t("duplicates.show_more", { count: visible.length - shown })}
               </button>
             </div>
           )}
 
-          <p className="footnote">
-            Safe means the tool rebuilds or re-downloads the copy by itself. Caution covers your own files
-            and models a tool will not fetch again for you: the content stays in the copy you keep, but check
-            which copy your apps and links use. Copies inside a Git repository, an app or a Python
-            environment are never offered for removal, and files inside OneDrive, iCloud, Dropbox and similar
-            folders are rated Risky because removing them there removes them everywhere.
-          </p>
+          <p className="footnote">{t("duplicates.footnote")}</p>
         </>
       )}
     </>
