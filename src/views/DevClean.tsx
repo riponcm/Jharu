@@ -90,7 +90,7 @@ export default function DevClean({ onRecovered }: { onRecovered: (bytes: number)
       if (outcome.errors.length) setError(outcome.errors.join("; "));
       onRecovered(outcome.freed_bytes);
       setResult((r) =>
-        r ? { ...r, findings: r.findings.filter((f) => f.path !== finding.path) } : r
+        r ? { ...r, findings: r.findings.filter((f) => !outcome.moved_paths.includes(f.path)) } : r
       );
     } catch (e) {
       setError(String(e));

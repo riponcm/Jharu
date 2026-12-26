@@ -108,6 +108,7 @@ const KEPT: View[] = ["worktrees", "projects", "system", "dupes", "sandboxes", "
 function App() {
   const [view, setView] = useState<View>("overview");
   const [recovered, setRecovered] = useState(0);
+  const [freed, setFreed] = useState(0);
   const [access, setAccess] = useState<AccessStatus | null>(null);
   const [accessDismissed, setAccessDismissed] = useState(false);
   const [opened, setOpened] = useState<Set<View>>(() => new Set());
@@ -124,6 +125,7 @@ function App() {
     );
 
   const addRecovered = (bytes: number) => setRecovered((r) => r + bytes);
+  const addFreed = (bytes: number) => setFreed((r) => r + bytes);
 
   const checkAccess = () => {
     invoke<AccessStatus>("check_access").then(setAccess).catch(() => {});
@@ -169,11 +171,12 @@ function App() {
         <div className="sidebar-foot">
           {recovered > 0 && (
             <div className="recovered-tile">
-              <span className="metric-label">Recovered this session</span>
+              <span className="metric-label">Moved to bin this session</span>
               <span className="recovered-value">{formatBytes(recovered)}</span>
             </div>
           )}
-          <p className="footnote left">Everything goes to the Trash — nothing is permanently deleted.</p>
+          {freed > 0 && <p className="footnote left">Freed this session: {formatBytes(freed)}</p>}
+          <p className="footnote left">File cleanup moves items to the bin. Empty it to release space. Bin purges and some system actions are permanent.</p>
           <p className="footnote left brandline">A Matily.org product</p>
         </div>
       </aside>
@@ -217,11 +220,11 @@ function App() {
         {view === "deep" && <DeepClean onRecovered={addRecovered} />}
         {kept("dupes", <Duplicates onRecovered={addRecovered} />)}
         {kept("sandboxes", <Sandboxes onRecovered={addRecovered} />)}
-        {kept("system", <SystemSpace onRecovered={addRecovered} />)}
+        {kept("system", <SystemSpace onRecovered={addFreed} />)}
         {view === "junk" && <Junk onRecovered={addRecovered} />}
         {view === "desktop" && <Desktop onRecovered={addRecovered} />}
         {view === "browsers" && <Browsers onRecovered={addRecovered} />}
-        {view === "bin" && <RecycleBin onRecovered={addRecovered} />}
+        {view === "bin" && <RecycleBin onRecovered={addFreed} />}
         {view === "uninstall" && <Uninstaller onRecovered={addRecovered} />}
         {kept("speed", <Speed />)}
         {view === "startup" && <Startup />}

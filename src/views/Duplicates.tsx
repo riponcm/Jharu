@@ -346,7 +346,7 @@ export default function Duplicates({ onRecovered }: { onRecovered: (bytes: numbe
               {planCopies.length > 4 && <span className="modal-more">and {planCopies.length - 4} more</span>}
             </div>
             <div className="modal-total">
-              <span>Space reclaimed</span>
+              <span>Space released after emptying the bin</span>
               <strong>{formatBytes(planBytes)}</strong>
             </div>
             <p className="modal-foot">

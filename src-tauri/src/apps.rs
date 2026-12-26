@@ -1,3 +1,10 @@
+#[cfg(target_os = "windows")]
+const UNINSTALL_ROOTS: [(isize, &str); 3] = [
+        (winreg::enums::HKEY_LOCAL_MACHINE as isize, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+        (winreg::enums::HKEY_LOCAL_MACHINE as isize, r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
+        (winreg::enums::HKEY_CURRENT_USER as isize, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+    ];
+
 use serde::Serialize;
 use std::collections::HashSet;
 #[cfg(target_os = "macos")]
@@ -14,8 +21,8 @@ pub struct AppInfo {
     pub bundle_id: Option<String>,
     pub version: Option<String>,
     pub last_used_days: Option<u64>,
-    /// Windows only: the command that runs the program's own uninstaller.
-    pub uninstall_command: Option<String>,
+    /// Windows only: fixed registry root index and uninstall subkey name.
+    pub uninstall_id: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -167,17 +174,11 @@ fn list_windows_apps(home: &Path) -> Vec<AppInfo> {
     use winreg::enums::*;
     use winreg::{RegKey, HKEY};
 
-    const ROOTS: [(isize, &str); 3] = [
-        (HKEY_LOCAL_MACHINE as isize, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
-        (HKEY_LOCAL_MACHINE as isize, r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
-        (HKEY_CURRENT_USER as isize, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
-    ];
-
     let index = build_index(home);
     let mut apps: Vec<AppInfo> = vec![];
     let mut seen: HashSet<String> = HashSet::new();
 
-    for (hive, path) in ROOTS {
+    for (root_id, (hive, path)) in UNINSTALL_ROOTS.into_iter().enumerate() {
         let root = RegKey::predef(hive as HKEY);
         let Ok(uninstall) = root.open_subkey_with_flags(path, KEY_READ) else { continue };
 
@@ -229,7 +230,7 @@ fn list_windows_apps(home: &Path) -> Vec<AppInfo> {
                 bundle_id: None,
                 version,
                 last_used_days: None,
-                uninstall_command: uninstall_string,
+                uninstall_id: uninstall_string.map(|_| format!("{root_id}:{key_name}")),
             });
         }
     }
@@ -241,26 +242,85 @@ fn list_windows_apps(home: &Path) -> Vec<AppInfo> {
 /// Runs the program's own uninstaller. Windows requires this rather than
 /// deleting files, so the program can unregister itself properly.
 #[tauri::command]
-pub async fn run_uninstaller(command: String) -> Result<(), String> {
+pub async fn run_uninstaller(app_id: String) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
-
+        use winreg::{RegKey, HKEY};
+        use winreg::enums::KEY_READ;
         tauri::async_runtime::spawn_blocking(move || {
-            std::process::Command::new("cmd")
-                .args(["/C", "start", "", "/wait"])
-                .raw_arg(&command)
-                .spawn()
-                .map(|_| ())
-                .map_err(|e| e.to_string())
-        })
-        .await
-        .map_err(|e| e.to_string())?
+            let (root, name) = app_id.split_once(':').ok_or("Invalid application id")?;
+            if name.is_empty() || name.contains(['\\', '/']) {
+                return Err("Invalid application id".into());
+            }
+            let (hive, base) = UNINSTALL_ROOTS.get(root.parse::<usize>().map_err(|_| "Invalid registry root")?)
+                .ok_or("Invalid registry root")?;
+            let parent = RegKey::predef(*hive as HKEY).open_subkey_with_flags(base, KEY_READ).map_err(|e| e.to_string())?;
+            let key = parent.open_subkey_with_flags(name, KEY_READ).map_err(|e| e.to_string())?;
+            if key.get_value::<u32, _>("SystemComponent").unwrap_or(0) == 1
+                || key.get_value::<String, _>("ParentKeyName").is_ok()
+            {
+                return Err("System components and updates cannot be uninstalled here.".into());
+            }
+            let command: String = key.get_value("UninstallString").map_err(|e| e.to_string())?;
+            drop(key);
+            let (program, args) = uninstall_parts(&command)?;
+            let program = if Path::new(program).is_absolute() {
+                PathBuf::from(program)
+            } else if ["msiexec.exe", "msiexec", "rundll32.exe"].iter().any(|p| program.eq_ignore_ascii_case(p)) {
+                PathBuf::from(std::env::var("SystemRoot").map_err(|_| "No Windows directory")?)
+                    .join("System32").join(if program.eq_ignore_ascii_case("msiexec") { "msiexec.exe" } else { program })
+            } else {
+                return Err("The registered uninstaller needs an absolute executable path.".into());
+            };
+            if !program.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("exe")) {
+                return Err("The registered command must name an .exe file; paths containing spaces must be quoted.".into());
+            }
+            let status = std::process::Command::new(program).raw_arg(args).status().map_err(|e| e.to_string())?;
+            if !matches!(status.code(), Some(0 | 1641 | 3010)) {
+                return Err(format!("Uninstaller did not complete successfully ({status}). Leftovers were kept."));
+            }
+            // A launcher can exit before its child, or a cancelled wizard can return zero.
+            match parent.open_subkey_with_flags(name, KEY_READ) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Ok(_) => return Err("The app is still registered. Leftovers were kept; finish uninstalling before trying again.".into()),
+                Err(e) => return Err(format!("Cannot verify uninstall completion: {e}. Leftovers were kept.")),
+            }
+            Ok(())
+        }).await.map_err(|e| e.to_string())?
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = command;
-        Err("Running an uninstaller command is only supported on Windows.".to_string())
+        let _ = app_id;
+        Err("Running an uninstaller is only supported on Windows.".into())
+    }
+}
+
+#[cfg(any(windows, test))]
+fn uninstall_parts(command: &str) -> Result<(&str, &str), String> {
+    let command = command.trim();
+    let (program, args) = if let Some(quoted) = command.strip_prefix('"') {
+        let (program, args) = quoted.split_once('"').ok_or("Unclosed executable quote")?;
+        if !args.is_empty() && !args.starts_with(char::is_whitespace) {
+            return Err("Invalid executable quote".into());
+        }
+        (program, args.trim_start())
+    } else {
+        command.split_once(char::is_whitespace).unwrap_or((command, ""))
+    };
+    if program.is_empty() { return Err("Empty uninstaller".into()); }
+    Ok((program, args))
+}
+
+#[cfg(test)]
+mod uninstall_tests {
+    #[test]
+    fn separates_executable_without_a_shell() {
+        assert_eq!(super::uninstall_parts(r#""C:\Program Files\App\remove.exe" /quiet"#).unwrap(), (r"C:\Program Files\App\remove.exe", "/quiet"));
+        assert_eq!(super::uninstall_parts("msiexec.exe /x {id}").unwrap(), ("msiexec.exe", "/x {id}"));
+        assert!(super::uninstall_parts("\"unclosed").is_err());
+        assert!(super::uninstall_parts("\"app\"/quiet").is_err());
+        assert!(super::uninstall_parts("").is_err());
     }
 }
 
@@ -347,7 +407,7 @@ pub async fn list_apps() -> Result<Vec<AppInfo>, String> {
                         data_bytes,
                         bundle_id: b.bundle_id.clone(),
                         version: b.version.clone(),
-                        uninstall_command: None,
+                        uninstall_id: None,
                     }
                 })
                 .collect();

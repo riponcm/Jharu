@@ -159,7 +159,7 @@ function StarCard({ saved, onDone }: { saved: number; onDone: () => void }) {
   const proud = saved >= STAR_AFTER;
   const share = () => {
     const text = proud
-      ? `Jharu freed ${formatBytes(saved)} on my computer, with a safety rating for everything it removes. Free and open source: ${REPO_URL}`
+      ? `Jharu moved ${formatBytes(saved)} to the bin on my computer, with a safety rating for everything it removes. Free and open source: ${REPO_URL}`
       : `Jharu shows what is filling your disk and rates everything it can remove as safe or not. Free and open source: ${REPO_URL}`;
     navigator.clipboard
       .writeText(text)
@@ -175,7 +175,7 @@ function StarCard({ saved, onDone }: { saved: number; onDone: () => void }) {
         <strong>
           {proud ? (
             <>
-              Jharu has saved you <span className="ov-mono">{formatBytes(shown)}</span>
+              Jharu has moved to the bin <span className="ov-mono">{formatBytes(shown)}</span>
             </>
           ) : (
             "Enjoying Jharu?"
@@ -301,7 +301,7 @@ export default function Overview({ onNavigate }: { onNavigate: (view: string) =>
       <div className="view-head">
         <div>
           <h2 className="view-title">Overview</h2>
-          <p className="view-sub">Your drives, what Jharu has saved, and where space can come from</p>
+          <p className="view-sub">Your drives, what Jharu has moved to the bin, and where space can come from</p>
         </div>
       </div>
 
@@ -318,8 +318,9 @@ export default function Overview({ onNavigate }: { onNavigate: (view: string) =>
           {sys && sys.trend.length >= 2 ? <Spark values={sys.trend} tone="caution" /> : <span className="ov-k">{sys ? `${pct(sys.used, sys.total)}% used` : ""}</span>}
         </div>
         <div className="ov-card ov-rise">
-          <span className="ov-k">Saved by Jharu</span>
+          <span className="ov-k">Moved to the bin by Jharu</span>
           <span className="ov-big ov-mono">{quick ? formatBytes(quick.saved_total) : "…"}</span>
+          <span className="ov-k">Space is released when the bin is emptied; restored items remain in this historical total.</span>
           {quick && (quick.saved_total > 0 ? <WeekBars values={quick.saved_weeks} /> : <span className="ov-k">Counts everything Jharu moves to the {BIN}</span>)}
         </div>
         <div className="ov-card ov-rise">

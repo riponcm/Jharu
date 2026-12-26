@@ -356,6 +356,15 @@ fn repo_reasons(s: &Signals) -> (Safety, Vec<Reason>) {
     (Safety::Risky, vec![Reason { level: Level::Bad, text }])
 }
 
+pub fn in_use(path: &Path, home: &Path, facts: &Facts) -> bool {
+    let k = key(path);
+    places().iter().any(|p| {
+        let root = key(&home.join(p.rel));
+        (k == root || k.starts_with(&(root.clone() + "/")) || root.starts_with(&(k.clone() + "/")))
+            && p.tools.iter().any(|t| facts.running.contains(*t))
+    })
+}
+
 fn known(path: &Path, home: &Path, facts: &Facts) -> Option<Verdict> {
     let k = key(path);
 

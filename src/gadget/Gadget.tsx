@@ -325,7 +325,7 @@ export default function Gadget() {
         {clean.phase === "cleaning" && <span className="g-k">Moving caches to the {BIN}…</span>}
         {clean.phase === "done" && (
           <span className="g-k">
-            Freed {formatBytes(clean.run.freed_bytes)}
+            Moved to bin: {formatBytes(clean.run.freed_bytes)}
             {clean.run.skipped.length > 0 && `, ${clean.run.skipped.length} left in place`}.{" "}
             <button className="g-link" onClick={() => setClean({ phase: "idle" })}>
               OK

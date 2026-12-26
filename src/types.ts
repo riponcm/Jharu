@@ -39,6 +39,7 @@ export interface ScanResult {
 }
 
 export interface CleanOutcome {
+  moved_paths: string[];
   freed_bytes: number;
   errors: string[];
 }
@@ -95,7 +96,7 @@ export interface AppInfo {
   bundle_id: string | null;
   version: string | null;
   last_used_days: number | null;
-  uninstall_command: string | null;
+  uninstall_id: string | null;
 }
 
 export interface JunkItem {
